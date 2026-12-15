@@ -1,0 +1,38 @@
+[
+  {
+    "addedOn": "2010-01-01",
+    "currencyCode": "USD",
+    "extendedHours": true,
+    "isin": "US0378331005",
+    "maxOpenQuantity": 100000,
+    "name": "Apple Inc.",
+    "shortName": "Apple",
+    "ticker": "AAPL_US_EQ",
+    "type": "STOCK",
+    "workingScheduleId": 1
+  },
+  {
+    "addedOn": "2010-01-01",
+    "currencyCode": "USD",
+    "extendedHours": true,
+    "isin": "US67066G1040",
+    "maxOpenQuantity": 100000,
+    "name": "NVIDIA Corporation",
+    "shortName": "NVIDIA",
+    "ticker": "NVDA_US_EQ",
+    "type": "STOCK",
+    "workingScheduleId": 1
+  },
+  {
+    "addedOn": "2010-01-01",
+    "currencyCode": "GBP",
+    "extendedHours": false,
+    "isin": "IE00B3XXRP09",
+    "maxOpenQuantity": 100000,
+    "name": "Vanguard S&P 500 UCITS ETF",
+    "shortName": "Vanguard S&P 500",
+    "ticker": "VUSA_GB_ETF",
+    "type": "ETF",
+    "workingScheduleId": 2
+  }
+]

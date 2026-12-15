@@ -1,0 +1,16 @@
+{
+  "id": 123456789,
+  "currency": "GBP",
+  "cash": {
+    "availableToTrade": 1250.5,
+    "inPies": 0,
+    "reservedForOrders": 100
+  },
+  "investments": {
+    "currentValue": 2500,
+    "totalCost": 2400,
+    "unrealizedProfitLoss": 100,
+    "realizedProfitLoss": 25
+  },
+  "totalValue": 3750.5
+}

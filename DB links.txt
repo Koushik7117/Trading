@@ -1,0 +1,16 @@
+
+-------------------------------------------
+
+Supabase DB project name: Trading
+DB pswd: DayTrader@2026
+Region: Europe
+Connected to Github Koushik7117/Trading (any schema updates in code which are pushed to github, will automatically deploy in Supabase)
+
+Publishable key: sb_publishable_gsMLRkpptSnGZivweSWuIw_2bQG_PjJ
+
+SUPABASE_URL=https://ezlbsfxvuugmjudrrpac.supabase.co
+SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6bGJzZnh2dXVnbWp1ZHJycGFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczNjA5MjksImV4cCI6MjExMjkzNjkyOX0.A3HN6jkZ26ZkK4XIUe6gyj6pstpg-P_n9PQsQMSzOIs
+SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6bGJzZnh2dXVnbWp1ZHJycGFjIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NzM2MDkyOSwiZXhwIjoyMTEyOTM2OTI5fQ.XmfZzcvBvwLzlXKu3OqUX8mRx9m3A-yWiVgcAIZN25E
+
+
+

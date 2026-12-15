@@ -1,0 +1,36 @@
+{
+  "scan": {
+    "intervalMinutes": 15,
+    "tradingWindow": {
+      "start": "09:45",
+      "end": "15:30",
+      "timeZone": "America/New_York"
+    },
+    "setups": ["orb"]
+  },
+  "watchlist": {
+    "source": "supabase"
+  },
+  "card": {
+    "expiryMinutes": 5,
+    "maxPriceDriftPct": 0.3
+  },
+  "risk": {
+    "dailyLossLimitGbp": 50,
+    "softLimitPct": 70,
+    "maxLossPerTradeGbp": 15,
+    "maxTradesPerDay": 3,
+    "maxPositionGbp": 500,
+    "minRewardRisk": 1
+  },
+  "order": {
+    "entryType": "limit",
+    "flatByNy": "15:55"
+  },
+  "notify": {
+    "channels": ["email"]
+  },
+  "killSwitch": {
+    "default": false
+  }
+}

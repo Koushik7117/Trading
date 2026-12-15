@@ -1,0 +1,24 @@
+{
+  "createdAt": "2026-01-15T10:05:00Z",
+  "currency": "USD",
+  "extendedHours": false,
+  "filledQuantity": 0,
+  "filledValue": 0,
+  "id": 42,
+  "instrument": {
+    "currency": "USD",
+    "isin": "US0378331005",
+    "name": "Apple Inc.",
+    "ticker": "AAPL_US_EQ"
+  },
+  "limitPrice": 120,
+  "quantity": 1,
+  "side": "BUY",
+  "status": "NEW",
+  "stopPrice": null,
+  "strategy": "QUANTITY",
+  "ticker": "AAPL_US_EQ",
+  "timeInForce": "DAY",
+  "type": "LIMIT",
+  "value": null
+}

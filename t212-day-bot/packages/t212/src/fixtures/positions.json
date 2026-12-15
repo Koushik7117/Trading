@@ -1,0 +1,23 @@
+[
+  {
+    "averagePricePaid": 120,
+    "createdAt": "2026-01-15T10:00:00Z",
+    "currentPrice": 125,
+    "instrument": {
+      "currency": "USD",
+      "isin": "US0378331005",
+      "name": "Apple Inc.",
+      "ticker": "AAPL_US_EQ"
+    },
+    "quantity": 2,
+    "quantityAvailableForTrading": 2,
+    "quantityInPies": 0,
+    "walletImpact": {
+      "currency": "GBP",
+      "currentValue": 193.5,
+      "fxImpact": 2,
+      "totalCost": 186,
+      "unrealizedProfitLoss": 7.5
+    }
+  }
+]

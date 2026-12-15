@@ -1,0 +1,14 @@
+{
+  "name": "@t212/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ../../node_modules/typescript/bin/tsc -p tsconfig.json",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@t212/core": "0.1.0",
+    "@t212/t212": "0.1.0"
+  }
+}

@@ -1,0 +1,3 @@
+[submodule "t212-day-bot/vendor/day-trader-skill"]
+	path = t212-day-bot/vendor/day-trader-skill
+	url = https://github.com/Jakeschincariol/day-trader-skill.git

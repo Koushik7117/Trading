@@ -1,0 +1,74 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+const clockTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
+  message: "Expected a 24-hour time in HH:mm format",
+});
+
+export const botConfigSchema = z
+  .object({
+    scan: z
+      .object({
+        intervalMinutes: z.number().int().min(1).max(1440),
+        tradingWindow: z
+          .object({
+            start: clockTimeSchema,
+            end: clockTimeSchema,
+            timeZone: z.literal("America/New_York"),
+          })
+          .strict(),
+        setups: z.array(z.string().min(1)).min(1),
+      })
+      .strict(),
+    watchlist: z
+      .object({
+        source: z.enum(["supabase", "file"]),
+      })
+      .strict(),
+    card: z
+      .object({
+        expiryMinutes: z.number().int().min(1).max(1440),
+        maxPriceDriftPct: z.number().min(0).max(100),
+      })
+      .strict(),
+    risk: z
+      .object({
+        dailyLossLimitGbp: z.number().positive(),
+        softLimitPct: z.number().positive().max(100),
+        maxLossPerTradeGbp: z.number().positive(),
+        maxTradesPerDay: z.number().int().positive(),
+        maxPositionGbp: z.number().positive(),
+        minRewardRisk: z.number().positive(),
+      })
+      .strict(),
+    order: z
+      .object({
+        entryType: z.enum(["limit", "market"]),
+        flatByNy: clockTimeSchema,
+      })
+      .strict(),
+    notify: z
+      .object({
+        channels: z.array(z.enum(["email", "telegram"])).min(1),
+      })
+      .strict(),
+    killSwitch: z
+      .object({
+        default: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export type BotConfig = z.infer<typeof botConfigSchema>;
+
+const defaultConfigPath = fileURLToPath(
+  new URL("../../../config/bot.config.json", import.meta.url),
+);
+
+export function loadBotConfig(configPath = defaultConfigPath): BotConfig {
+  const fileContents = readFileSync(configPath, "utf8");
+  const parsedContents: unknown = JSON.parse(fileContents);
+  return botConfigSchema.parse(parsedContents);
+}

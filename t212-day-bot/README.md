@@ -1,0 +1,77 @@
+# T212 Day Bot
+
+A human-in-the-loop Trading 212 Stocks & Shares ISA assistant. The project is
+an npm workspaces monorepo. Database schema and RPC-only access are in place;
+brokerage and trade approval flows will be added in later phases.
+
+## Safety
+
+- **Demo first:** the worker defaults to `T212_ENV=demo`. Live mode requires
+  both `T212_ENV=live` and `T212_ALLOW_LIVE=true`; do not enable it until the
+  demo workflow has been thoroughly tested.
+- **Approval required:** no order may be sent without your explicit approval.
+  Sells, protective exits, and flatten requests require approval too. Never add
+  an automatic approval path.
+- **API terms:** read clauses 4.2 and 11 of the Trading 212 API terms yourself
+  before using the API. This software is for personal use only.
+- **Not financial advice:** this software reads delayed public data and does
+  arithmetic; it is not financial advice. Most day traders lose money.
+
+Do not put credentials in source control. `.env.example` lists variable names
+only; set actual values in your local environment.
+
+## Prerequisites
+
+- Node.js 20.19 or newer and npm
+- Python 3.8 or newer for the pack bridge in a later phase
+
+## Setup
+
+```powershell
+npm install
+npm run build
+npm run lint
+npm test
+```
+
+The worker validates `config/bot.config.json` and the live-mode guard at
+startup:
+
+```powershell
+npm run start --workspace @t212/worker
+```
+
+The web development server is available with:
+
+```powershell
+npm run dev --workspace @t212/web
+```
+
+## Trading 212 read-only check
+
+Set the demo API key and secret in your local environment, then run:
+
+```powershell
+$env:T212_ENV = "demo"
+npm run t212:check
+```
+
+The client uses `T212_API_KEY_DEMO` and `T212_API_SECRET_DEMO` by default.
+`t212:check` reads the account summary, positions, pending orders and
+instruments; it does not place or modify orders. The client validates API
+responses, observes rate-limit headers, and caches the instrument list. Live
+mode remains guarded by both `T212_ENV=live` and `T212_ALLOW_LIVE=true`.
+
+## Database
+
+The worker and web app access application data through the typed RPC wrappers
+in `packages/core`; application roles have no direct table privileges. To
+install the schema without the Supabase CLI or Docker, open your Supabase
+project's **SQL Editor**, paste and run
+`supabase/migrations/20261215213000_phase1_schema_rpc.sql` once. The SQL file
+under `supabase/tests/` is a test, not a migration; do not run it as setup SQL.
+
+Set the owner email once through the worker RPC using the service-role key
+before enabling owner-only dashboard functions. Approval tokens are hashed
+inside Postgres and are never returned by an RPC. Keep the Supabase service-role
+key in the worker environment only.
