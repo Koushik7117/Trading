@@ -92,6 +92,20 @@ describe("Trading212Client", () => {
     expect(client.rateLimit).toBeNull();
   });
 
+  it("accepts null FX impact values in broker positions", async () => {
+    const positions = readFixture("positions.json");
+    positions[0].walletImpact.fxImpact = null;
+    server.use(
+      http.get(`${demoApi}/equity/positions`, () =>
+        HttpResponse.json(positions),
+      ),
+    );
+
+    await expect(makeClient().getPositions()).resolves.toMatchObject([
+      { walletImpact: { fxImpact: null } },
+    ]);
+  });
+
   it("submits documented order requests with signed quantities and cancels by id", async () => {
     const calls: { method: string; path: string; body: unknown }[] = [];
     server.use(

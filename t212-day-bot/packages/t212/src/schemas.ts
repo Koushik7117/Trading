@@ -62,7 +62,7 @@ export const positionSchema = z
       .object({
         currency: z.string().nullable().optional(),
         currentValue: z.number(),
-        fxImpact: z.number(),
+        fxImpact: z.number().nullable(),
         totalCost: z.number(),
         unrealizedProfitLoss: z.number(),
       })
