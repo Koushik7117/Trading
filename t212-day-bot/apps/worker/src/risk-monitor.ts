@@ -84,19 +84,22 @@ export class RiskMonitor {
       ]);
       const positionSnapshot: Json = positions
         .filter((position) => position.quantity > 0)
-        .map((position) => ({
-          ticker: symbolFromT212(position.instrument.ticker),
-          instrument_ticker: position.instrument.ticker.toUpperCase(),
-          quantity: position.quantity,
-          quantity_available: position.quantityAvailableForTrading,
-          current_price: position.currentPrice,
-          average_price: position.averagePricePaid,
-          unrealized_pnl: position.walletImpact.unrealizedProfitLoss,
-          currency:
-            position.instrument.currency ??
-            position.walletImpact.currency ??
-            "USD",
-        }));
+        .map((position) => {
+          const instrumentTicker = position.instrument.ticker.toUpperCase();
+          return {
+            ticker: symbolFromT212(instrumentTicker) ?? instrumentTicker,
+            instrument_ticker: instrumentTicker,
+            quantity: position.quantity,
+            quantity_available: position.quantityAvailableForTrading,
+            current_price: position.currentPrice,
+            average_price: position.averagePricePaid,
+            unrealized_pnl: position.walletImpact.unrealizedProfitLoss,
+            currency:
+              position.instrument.currency ??
+              position.walletImpact.currency ??
+              "USD",
+          };
+        });
       await this.rpc.syncDashboardPositions(this.environment, positionSnapshot);
       if (stateRows.length > 1) {
         throw new Error(`Multiple daily-state rows exist for ${tradeDate}.`);
@@ -368,6 +371,9 @@ export class RiskMonitor {
         continue;
       }
       const ticker = symbolFromT212(position.instrument.ticker);
+      if (ticker === null) {
+        continue;
+      }
       const price = await this.#referencePrice(ticker, position, now);
       await this.cards.createExitCard({
         ticker,
@@ -407,6 +413,9 @@ export class RiskMonitor {
         continue;
       }
       const ticker = symbolFromT212(position.instrument.ticker);
+      if (ticker === null) {
+        continue;
+      }
       const card = protectedCards.find(
         (candidate) => candidate.ticker === ticker,
       );
@@ -468,6 +477,20 @@ export function calculateCommittedRiskGbp(
       );
     }
     const ticker = position.instrument.ticker.toUpperCase();
+    if (!ticker.endsWith("_US_EQ")) {
+      const walletCurrency = position.walletImpact.currency?.toUpperCase();
+      if (walletCurrency === undefined) {
+        throw new Error(
+          `Cannot determine wallet currency for non-US position ${ticker}.`,
+        );
+      }
+      totalRisk += convertToGbp(
+        position.walletImpact.currentValue,
+        walletCurrency,
+        gbpUsd,
+      );
+      continue;
+    }
     const currency = position.instrument.currency?.toUpperCase() ?? "USD";
     const quantity = Math.max(0, position.quantity);
     let remaining = quantity;
@@ -544,10 +567,10 @@ function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function symbolFromT212(ticker: string): string {
+function symbolFromT212(ticker: string): string | null {
   const suffix = "_US_EQ";
   if (!ticker.toUpperCase().endsWith(suffix)) {
-    throw new Error(`Unsupported non-US equity position: ${ticker}.`);
+    return null;
   }
   return ticker.slice(0, -suffix.length).toUpperCase();
 }
