@@ -53,10 +53,30 @@ export type OrderRow = {
 
 export type DayStateRow = {
   trade_date: string;
+  environment: string;
   starting_equity_gbp: number;
   realised_pnl_gbp: number;
   unrealised_pnl_gbp: number;
+  daily_pnl_gbp: number;
+  committed_risk_gbp: number;
   halted: boolean;
+  updated_at: string;
+};
+
+export type ExecutionIntentRow = {
+  id: string;
+  card_id: string;
+  order_type: string;
+  ticker: string;
+  side: string;
+  quantity: number;
+  order_kind: string;
+  limit_price: number | null;
+  stop_price: number | null;
+  status: string;
+  broker_order_id: string | null;
+  error_message: string | null;
+  created_at: string;
   updated_at: string;
 };
 
@@ -163,13 +183,37 @@ export type Database = {
         Row: DayStateRow;
         Insert: {
           trade_date: string;
+          environment?: string;
           starting_equity_gbp: number;
           realised_pnl_gbp?: number;
           unrealised_pnl_gbp?: number;
+          daily_pnl_gbp?: number;
+          committed_risk_gbp?: number;
           halted?: boolean;
           updated_at?: string;
         };
         Update: Partial<DayStateRow>;
+        Relationships: [];
+      };
+      execution_intents: {
+        Row: ExecutionIntentRow;
+        Insert: {
+          id?: string;
+          card_id: string;
+          order_type: string;
+          ticker: string;
+          side: string;
+          quantity: number;
+          order_kind: string;
+          limit_price?: number | null;
+          stop_price?: number | null;
+          status: string;
+          broker_order_id?: string | null;
+          error_message?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<ExecutionIntentRow>;
         Relationships: [];
       };
       bot_flags: {
@@ -266,7 +310,7 @@ export type Database = {
         Returns: TradeCardRow[];
       };
       rpc_claim_approved_card: {
-        Args: { p_card_id: string };
+        Args: { p_card_id: string; p_max_trades: number };
         Returns: TradeCardRow[];
       };
       rpc_record_order: {
@@ -296,6 +340,70 @@ export type Database = {
         Args: { p_trade_date: string };
         Returns: DayStateRow[];
       };
+      rpc_get_day_state_for_environment: {
+        Args: { p_trade_date: string; p_environment: string };
+        Returns: DayStateRow[];
+      };
+      rpc_initialize_day_state: {
+        Args: {
+          p_trade_date: string;
+          p_starting_equity_gbp: number;
+          p_environment: string;
+        };
+        Returns: DayStateRow[];
+      };
+      rpc_update_daily_risk: {
+        Args: {
+          p_trade_date: string;
+          p_environment: string;
+          p_daily_pnl_gbp: number;
+          p_committed_risk_gbp: number;
+          p_halt: boolean;
+        };
+        Returns: DayStateRow[];
+      };
+      rpc_halt_day: {
+        Args: {
+          p_trade_date: string;
+          p_environment: string;
+          p_reason: string;
+        };
+        Returns: boolean;
+      };
+      rpc_get_execution_cards: {
+        Args: { p_environment: string };
+        Returns: TradeCardRow[];
+      };
+      rpc_begin_execution_intent: {
+        Args: {
+          p_card_id: string;
+          p_order_type: string;
+          p_ticker: string;
+          p_side: string;
+          p_quantity: number;
+          p_order_kind: string;
+          p_limit_price: number | null;
+          p_stop_price: number | null;
+        };
+        Returns: ExecutionIntentRow[];
+      };
+      rpc_update_execution_intent: {
+        Args: {
+          p_intent_id: string;
+          p_status: string;
+          p_broker_order_id: string | null;
+          p_error_message: string | null;
+        };
+        Returns: ExecutionIntentRow[];
+      };
+      rpc_get_execution_intents: {
+        Args: { p_card_id?: string | null };
+        Returns: ExecutionIntentRow[];
+      };
+      rpc_fail_trade_card: {
+        Args: { p_card_id: string; p_reason: string };
+        Returns: boolean;
+      };
       rpc_set_kill_switch: {
         Args: { p_enabled: boolean; p_environment: string };
         Returns: boolean;
@@ -315,6 +423,14 @@ export type Database = {
       };
       rpc_get_orders: {
         Args: { p_card_id?: string | null; p_limit?: number };
+        Returns: OrderRow[];
+      };
+      rpc_get_orders_for_environment: {
+        Args: {
+          p_environment: string;
+          p_card_id?: string | null;
+          p_limit?: number;
+        };
         Returns: OrderRow[];
       };
       rpc_get_audit_log: {

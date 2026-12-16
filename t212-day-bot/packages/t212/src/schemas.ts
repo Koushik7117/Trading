@@ -78,6 +78,7 @@ export const orderSchema = z
     filledQuantity: nullableNumber,
     filledValue: nullableNumber,
     id: z.number().int(),
+    initiatedFrom: z.string().nullable().optional(),
     instrument: instrumentSummarySchema.optional(),
     limitPrice: nullableNumber,
     quantity: z.number(),
@@ -92,6 +93,48 @@ export const orderSchema = z
   })
   .passthrough();
 
+export const historicalOrderSchema = z
+  .object({
+    fill: z
+      .object({
+        filledAt: z.string(),
+        id: z.number().int(),
+        price: z.number().positive(),
+        quantity: z.number().positive(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
+    order: orderSchema,
+  })
+  .passthrough();
+
+export const marketOrderRequestSchema = z
+  .object({
+    ticker: z.string().regex(/^[A-Z0-9.]+_US_EQ$/),
+    quantity: z.number().finite().refine((value) => value !== 0),
+    extendedHours: z.boolean().optional(),
+  })
+  .strict();
+
+export const limitOrderRequestSchema = z
+  .object({
+    ticker: z.string().regex(/^[A-Z0-9.]+_US_EQ$/),
+    quantity: z.number().finite().refine((value) => value !== 0),
+    limitPrice: z.number().positive(),
+    timeValidity: z.enum(["DAY", "GOOD_TILL_CANCEL"]),
+  })
+  .strict();
+
+export const stopOrderRequestSchema = z
+  .object({
+    ticker: z.string().regex(/^[A-Z0-9.]+_US_EQ$/),
+    quantity: z.number().finite().refine((value) => value !== 0),
+    stopPrice: z.number().positive(),
+    timeValidity: z.enum(["DAY", "GOOD_TILL_CANCEL"]),
+  })
+  .strict();
+
 export const instrumentsResponseSchema = z.array(instrumentSchema);
 export const positionsResponseSchema = z.array(positionSchema);
 export const pendingOrdersResponseSchema = z.array(orderSchema);
@@ -100,3 +143,7 @@ export type T212AccountSummary = z.infer<typeof accountSummarySchema>;
 export type T212Instrument = z.infer<typeof instrumentSchema>;
 export type T212Position = z.infer<typeof positionSchema>;
 export type T212Order = z.infer<typeof orderSchema>;
+export type T212MarketOrderRequest = z.infer<typeof marketOrderRequestSchema>;
+export type T212LimitOrderRequest = z.infer<typeof limitOrderRequestSchema>;
+export type T212StopOrderRequest = z.infer<typeof stopOrderRequestSchema>;
+export type T212HistoricalOrder = z.infer<typeof historicalOrderSchema>;

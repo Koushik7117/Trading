@@ -21,6 +21,14 @@ export interface ApprovalCardConfiguration {
   ownerEmail: string;
 }
 
+export interface ExitCardProposal {
+  ticker: string;
+  quantity: number;
+  referencePrice: number;
+  setupName: "target-exit" | "flat-by-close" | "risk-flatten";
+  reason: string;
+}
+
 interface CanonicalOrderFields {
   ticker: string;
   side: "buy" | "sell";
@@ -90,6 +98,122 @@ export class CandidateCardService {
       logger.info({ expired }, "Expired approval cards");
     }
     return expired;
+  }
+
+  async notifyAlert(subject: string, message: string): Promise<void> {
+    await this.notifier.sendAlert(this.environment, subject, message);
+  }
+
+  async createExitCard(proposal: ExitCardProposal): Promise<string | null> {
+    if (
+      !Number.isFinite(proposal.quantity) ||
+      proposal.quantity <= 0 ||
+      !Number.isFinite(proposal.referencePrice) ||
+      proposal.referencePrice <= 0
+    ) {
+      throw new Error("Exit card quantity and reference price must be positive.");
+    }
+
+    const fields: CanonicalOrderFields = {
+      ticker: proposal.ticker.toUpperCase(),
+      side: "sell",
+      quantity: proposal.quantity,
+      entryType: "market",
+      limitPrice: null,
+      stopPrice: null,
+      targetPrice: null,
+    };
+    const fingerprint = fingerprintOrder(fields);
+    let cardId: string;
+    try {
+      cardId = await this.rpc.createTradeCard({
+        p_ticker: fields.ticker,
+        p_side: fields.side,
+        p_quantity: fields.quantity,
+        p_reference_price: proposal.referencePrice,
+        p_entry_type: fields.entryType,
+        p_limit_price: null,
+        p_stop_price: null,
+        p_target_price: null,
+        p_max_loss_gbp: 0,
+        p_setup_name: proposal.setupName,
+        p_environment: this.environment,
+        p_fingerprint: fingerprint,
+        p_time_machine_odds: null,
+        p_headlines: [],
+      });
+    } catch (error) {
+      if (!(error instanceof SupabaseRpcError) || error.code !== "23505") {
+        throw error;
+      }
+      await this.rpc.logEvent(
+        "trade_card.exit_duplicate",
+        this.environment,
+        null,
+        {
+          ticker: fields.ticker,
+          setup: proposal.setupName,
+          reason: proposal.reason,
+        },
+      );
+      return null;
+    }
+
+    await this.rpc.logEvent(
+      "trade_card.exit_proposed",
+      this.environment,
+      cardId,
+      {
+        ticker: fields.ticker,
+        quantity: fields.quantity,
+        setup: proposal.setupName,
+        reason: proposal.reason,
+        fingerprint,
+      },
+    );
+
+    const rawToken = signApprovalToken(
+      cardId,
+      this.approval.hmacSecret,
+      this.config.card.expiryMinutes,
+    );
+    const rows = await this.rpc.markTradeCardNotified(
+      cardId,
+      rawToken,
+      this.config.card.expiryMinutes,
+    );
+    const card = rows[0];
+    if (card === undefined) {
+      throw new Error(`Notification RPC returned no card for ${cardId}.`);
+    }
+    try {
+      await this.notifier.send(
+        card,
+        approvalUrl(this.approval.baseUrl, cardId, rawToken, "approve"),
+        approvalUrl(this.approval.baseUrl, cardId, rawToken, "reject"),
+      );
+    } catch (error) {
+      await this.rpc.logEvent(
+        "trade_card.notification_failed",
+        this.environment,
+        cardId,
+        { channel: "email", reason: "Email delivery failed." },
+      );
+      if (error instanceof NotificationDeliveryError) {
+        logger.error(
+          { cardId, ticker: card.ticker, error: error.message },
+          "Exit-card notification failed",
+        );
+      }
+      throw error;
+    }
+    await this.rpc.logEvent(
+      "trade_card.exit_notified",
+      this.environment,
+      cardId,
+      { to: this.approval.ownerEmail },
+    );
+    return cardId;
   }
 
   async #auditSkipped(skip: CandidateSkip, date: string): Promise<void> {

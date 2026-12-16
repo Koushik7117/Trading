@@ -13,6 +13,7 @@ export type {
   AuditLogRow,
   Database,
   DayStateRow,
+  ExecutionIntentRow,
   Json,
   OrderRow,
   TradeCardRow,

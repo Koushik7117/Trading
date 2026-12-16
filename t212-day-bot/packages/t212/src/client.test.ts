@@ -77,6 +77,137 @@ describe("Trading212Client", () => {
     expect(client.rateLimit).toBeNull();
   });
 
+  it("submits documented order requests with signed quantities and cancels by id", async () => {
+    const calls: { method: string; path: string; body: unknown }[] = [];
+    server.use(
+      http.post(`${demoApi}/equity/orders/market`, async ({ request }) => {
+        calls.push({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        return HttpResponse.json(readFixture("order-by-id.json"));
+      }),
+      http.post(`${demoApi}/equity/orders/limit`, async ({ request }) => {
+        calls.push({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        return HttpResponse.json(readFixture("order-by-id.json"));
+      }),
+      http.post(`${demoApi}/equity/orders/stop`, async ({ request }) => {
+        calls.push({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        return HttpResponse.json({
+          ...readFixture("order-by-id.json"),
+          id: 43,
+          quantity: -1,
+          side: "SELL",
+          stopPrice: 110,
+          type: "STOP",
+        });
+      }),
+      http.delete(`${demoApi}/equity/orders/42`, ({ request }) => {
+        calls.push({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          body: null,
+        });
+        return new HttpResponse(null, { status: 200 });
+      }),
+    );
+
+    const client = makeClient();
+    await client.placeMarketOrder({
+      ticker: "AAPL_US_EQ",
+      quantity: 1,
+      extendedHours: false,
+    });
+    await client.placeLimitOrder({
+      ticker: "AAPL_US_EQ",
+      quantity: 1,
+      limitPrice: 120,
+      timeValidity: "DAY",
+    });
+    const stop = await client.placeStopOrder({
+      ticker: "AAPL_US_EQ",
+      quantity: -1,
+      stopPrice: 110,
+      timeValidity: "GOOD_TILL_CANCEL",
+    });
+    await client.cancelOrder(42);
+
+    expect(calls.map(({ method, path }) => [method, path])).toEqual([
+      ["POST", "/api/v0/equity/orders/market"],
+      ["POST", "/api/v0/equity/orders/limit"],
+      ["POST", "/api/v0/equity/orders/stop"],
+      ["DELETE", "/api/v0/equity/orders/42"],
+    ]);
+    expect(calls[2]?.body).toMatchObject({ quantity: -1, stopPrice: 110 });
+    expect(stop.side).toBe("SELL");
+  });
+
+  it("retrieves validated historical fills for submission reconciliation", async () => {
+    server.use(
+      http.get(`${demoApi}/equity/history/orders`, ({ request }) => {
+        expect(new URL(request.url).searchParams.get("ticker")).toBe(
+          "AAPL_US_EQ",
+        );
+        return HttpResponse.json({
+          items: [
+            {
+              order: {
+                ...readFixture("order-by-id.json"),
+                status: "FILLED",
+                filledQuantity: 1,
+                filledValue: 175.1,
+              },
+              fill: {
+                filledAt: "2026-01-15T10:06:00Z",
+                id: 501,
+                price: 175.1,
+                quantity: 1,
+              },
+            },
+          ],
+          nextPagePath: null,
+        });
+      }),
+    );
+
+    await expect(makeClient().getOrderHistory("AAPL_US_EQ")).resolves.toMatchObject([
+      {
+        order: { id: 42, status: "FILLED" },
+        fill: { id: 501, price: 175.1, quantity: 1 },
+      },
+    ]);
+  });
+
+  it("does not retry non-idempotent order submissions after rate limiting", async () => {
+    let requests = 0;
+    server.use(
+      http.post(`${demoApi}/equity/orders/market`, () => {
+        requests += 1;
+        return HttpResponse.json({ error: "limited" }, { status: 429 });
+      }),
+    );
+
+    await expect(
+      makeClient().placeMarketOrder({
+        ticker: "AAPL_US_EQ",
+        quantity: 1,
+      }),
+    ).rejects.toMatchObject({
+      name: "T212ApiError",
+      status: 429,
+    });
+    expect(requests).toBe(1);
+  });
+
   it("does not retry 401 and reports the ISA API-key issue clearly", async () => {
     let requests = 0;
     server.use(
@@ -165,7 +296,7 @@ describe("Trading212Client", () => {
       used: 10,
     });
     expect(client.rateLimit?.resetAtMs).not.toBeNull();
-  });
+  }, 10_000);
 
   it("retries 5xx responses with exponential backoff", async () => {
     let requests = 0;
@@ -180,7 +311,10 @@ describe("Trading212Client", () => {
             },
           );
         }
-        return HttpResponse.json(readFixture("history-page-2.json"));
+        return HttpResponse.json({
+          items: [{ id: 502, ticker: "NVDA_US_EQ" }],
+          nextPagePath: null,
+        });
       }),
     );
 
@@ -192,5 +326,5 @@ describe("Trading212Client", () => {
 
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(200);
     expect(requests).toBe(2);
-  });
+  }, 10_000);
 });

@@ -25,7 +25,8 @@
   },
   "order": {
     "entryType": "limit",
-    "flatByNy": "15:55"
+    "flatByNy": "15:55",
+    "executionTimeoutSeconds": 120
   },
   "notify": {
     "channels": ["email"]

@@ -1,5 +1,5 @@
 import nodemailer, { type SendMailOptions } from "nodemailer";
-import type { BotConfig, TradeCardRow } from "@t212/core";
+import type { BotConfig, TradeCardRow, TradingEnvironment } from "@t212/core";
 import type { Json } from "@t212/core";
 
 export interface Notifier {
@@ -7,6 +7,11 @@ export interface Notifier {
     card: TradeCardRow,
     approveUrl: string,
     rejectUrl: string,
+  ): Promise<void>;
+  sendAlert(
+    environment: TradingEnvironment,
+    subject: string,
+    message: string,
   ): Promise<void>;
 }
 
@@ -24,7 +29,7 @@ export class NotificationConfigurationError extends Error {
 export class NotificationDeliveryError extends Error {
   constructor(
     message: string,
-    readonly cardId: string,
+    readonly cardId: string | null,
     options?: ErrorOptions,
   ) {
     super(message, options);
@@ -139,10 +144,39 @@ export class EmailNotifier implements Notifier {
       );
     }
   }
+
+  async sendAlert(
+    environment: TradingEnvironment,
+    subject: string,
+    message: string,
+  ): Promise<void> {
+    const label = environment.toUpperCase();
+    try {
+      await this.#transport.sendMail({
+        from: this.from,
+        to: this.to,
+        subject: `[${label}] T212 safety alert: ${subject}`,
+        text: `${label} safety alert\n\n${message}`,
+        html: `<main style="font-family:Arial,sans-serif"><h1>[${escapeHtml(label)}] Safety alert</h1><h2>${escapeHtml(subject)}</h2><p>${escapeHtml(message).replace(/\n/g, "<br>")}</p></main>`,
+      });
+    } catch (cause) {
+      throw new NotificationDeliveryError(
+        "Could not deliver a T212 safety alert.",
+        null,
+        { cause },
+      );
+    }
+  }
 }
 
 export class TelegramNotifier implements Notifier {
   async send(): Promise<void> {
+    throw new NotificationConfigurationError(
+      "Telegram notifications are not enabled. Remove 'telegram' from notify.channels until Telegram is configured.",
+    );
+  }
+
+  async sendAlert(): Promise<void> {
     throw new NotificationConfigurationError(
       "Telegram notifications are not enabled. Remove 'telegram' from notify.channels until Telegram is configured.",
     );
@@ -159,6 +193,30 @@ export class MultiChannelNotifier implements Notifier {
   ): Promise<void> {
     for (const notifier of this.notifiers) {
       await notifier.send(card, approveUrl, rejectUrl);
+    }
+  }
+
+  async sendAlert(
+    environment: TradingEnvironment,
+    subject: string,
+    message: string,
+  ): Promise<void> {
+    const outcomes = await Promise.allSettled(
+      this.notifiers.map((notifier) =>
+        notifier.sendAlert(environment, subject, message),
+      ),
+    );
+    const failures = outcomes
+      .filter(
+        (outcome): outcome is PromiseRejectedResult =>
+          outcome.status === "rejected",
+      )
+      .map((outcome) => outcome.reason);
+    if (failures.length > 0) {
+      throw new AggregateError(
+        failures,
+        "One or more safety-alert channels failed.",
+      );
     }
   }
 }

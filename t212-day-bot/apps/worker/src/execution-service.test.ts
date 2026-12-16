@@ -1,0 +1,394 @@
+import { loadBotConfig } from "@t212/core";
+import type {
+  BotRpcApi,
+  DayStateRow,
+  ExecutionIntentRow,
+  TradeCardRow,
+} from "@t212/core";
+import type { T212Order, T212Position } from "@t212/t212";
+import { describe, expect, it, vi } from "vitest";
+import { CandidateCardService, fingerprintOrder } from "./card-service.js";
+import { ExecutionService } from "./execution-service.js";
+
+const config = loadBotConfig();
+const now = new Date("2026-12-16T18:00:00.000Z");
+const cardId = "00000000-0000-4000-8000-000000000001";
+
+const dayState: DayStateRow = {
+  trade_date: "2026-12-16",
+  environment: "demo",
+  starting_equity_gbp: 1_000,
+  realised_pnl_gbp: 0,
+  unrealised_pnl_gbp: 0,
+  daily_pnl_gbp: 0,
+  committed_risk_gbp: 0,
+  halted: false,
+  updated_at: now.toISOString(),
+};
+
+function makeCard(status: string): TradeCardRow {
+  const fields = {
+    ticker: "TSLA",
+    side: "buy" as const,
+    quantity: 1,
+    entryType: "limit" as const,
+    limitPrice: 100,
+    stopPrice: 90,
+    targetPrice: 120,
+  };
+  return {
+    id: cardId,
+    ticker: fields.ticker,
+    side: fields.side,
+    quantity: fields.quantity,
+    reference_price: 100,
+    entry_type: fields.entryType,
+    limit_price: fields.limitPrice,
+    stop_price: fields.stopPrice,
+    target_price: fields.targetPrice,
+    max_loss_gbp: 10,
+    setup_name: "orb",
+    time_machine_odds: 50,
+    headlines: [],
+    environment: "demo",
+    expires_at: new Date(now.getTime() + 60_000).toISOString(),
+    fingerprint: fingerprintOrder(fields),
+    status,
+    candidate_date: "2026-12-16",
+    created_at: now.toISOString(),
+    updated_at: now.toISOString(),
+  };
+}
+
+function makeIntent(
+  orderType: string,
+  id: string,
+  fields: {
+    ticker: string;
+    side: string;
+    quantity: number;
+    orderKind: string;
+    limitPrice: number | null;
+    stopPrice: number | null;
+  },
+): ExecutionIntentRow {
+  return {
+    id,
+    card_id: cardId,
+    order_type: orderType,
+    ticker: fields.ticker,
+    side: fields.side,
+    quantity: fields.quantity,
+    order_kind: fields.orderKind,
+    limit_price: fields.limitPrice,
+    stop_price: fields.stopPrice,
+    status: "submitting",
+    broker_order_id: null,
+    error_message: null,
+    created_at: now.toISOString(),
+    updated_at: now.toISOString(),
+  };
+}
+
+const position: T212Position = {
+  averagePricePaid: 100,
+  createdAt: now.toISOString(),
+  currentPrice: 100,
+  instrument: {
+    currency: "USD",
+    ticker: "TSLA_US_EQ",
+  },
+  quantity: 1,
+  quantityAvailableForTrading: 1,
+  quantityInPies: 0,
+  walletImpact: {
+    currency: "USD",
+    currentValue: 100,
+    fxImpact: 0,
+    totalCost: 100,
+    unrealizedProfitLoss: 0,
+  },
+};
+
+const entryOrder: T212Order = {
+  createdAt: now.toISOString(),
+  currency: "USD",
+  filledQuantity: 1,
+  filledValue: 100,
+  id: 42,
+  limitPrice: 100,
+  quantity: 1,
+  side: "BUY",
+  status: "FILLED",
+  stopPrice: null,
+  ticker: "TSLA_US_EQ",
+  type: "LIMIT",
+  value: 100,
+};
+
+const stopOrder: T212Order = {
+  ...entryOrder,
+  filledQuantity: 0,
+  filledValue: 0,
+  id: 43,
+  limitPrice: null,
+  quantity: -1,
+  side: "SELL",
+  status: "NEW",
+  stopPrice: 90,
+  type: "STOP",
+};
+
+function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
+  const defaults: BotRpcApi = {
+    configureOwnerEmail: async () => true,
+    getWatchlist: async () => [],
+    setWatchlistTicker: async () => ({
+      ticker: "TSLA",
+      enabled: true,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+    }),
+    createTradeCard: async () => cardId,
+    markTradeCardNotified: async () => [],
+    expireCards: async () => 0,
+    getCardForApproval: async () => [],
+    decideCard: async () => [],
+    claimApprovedCard: async () => [],
+    getExecutionCards: async () => [],
+    beginExecutionIntent: async () => [],
+    updateExecutionIntent: async () => [],
+    getExecutionIntents: async () => [],
+    failTradeCard: async () => true,
+    recordOrder: async () => "order-id",
+    updateDayState: async () => [],
+    initializeDayState: async () => [dayState],
+    updateDailyRisk: async () => [dayState],
+    haltDay: async () => true,
+    getDayState: async () => [dayState],
+    setKillSwitch: async () => true,
+    getKillSwitch: async () => false,
+    logEvent: async () => "audit-id",
+    getOrders: async () => [],
+    getAuditLog: async () => [],
+  };
+  return { ...defaults, ...overrides };
+}
+
+function makeBroker() {
+  return {
+    cancelOrder: vi.fn(async () => undefined),
+    getOrderById: vi.fn(async () => entryOrder),
+    getOrderHistory: vi.fn(async () => []),
+    getPendingOrders: vi.fn(async () => []),
+    getPositions: vi.fn(async () => [position]),
+    placeLimitOrder: vi.fn(async () => entryOrder),
+    placeMarketOrder: vi.fn(async () => entryOrder),
+    placeStopOrder: vi.fn(async () => stopOrder),
+    toT212Ticker: vi.fn(() => "TSLA_US_EQ"),
+  };
+}
+
+function makePack() {
+  return {
+    marketClock: async (nowNewYork: string) => ({
+      now_new_york: nowNewYork,
+      date: nowNewYork.slice(0, 10),
+      calendar_known: true,
+      open: true,
+      reason: "market open",
+      closes: "16:00",
+    }),
+    quote: async (symbols: readonly string[]) => ({
+      quotes: Object.fromEntries(
+        symbols.map((symbol) => [
+          symbol,
+          {
+            symbol,
+            price: symbol === "GBPUSD=X" ? 1.3 : 100,
+            time: now.toISOString(),
+            source: "test",
+          },
+        ]),
+      ),
+      errors: [],
+    }),
+  };
+}
+
+const cardActions = {
+  createExitCard: async () => null,
+  notifyAlert: async () => undefined,
+} satisfies Pick<CandidateCardService, "createExitCard" | "notifyAlert">;
+
+describe("execution service", () => {
+  it("does not submit orders for a card that has not been approved", async () => {
+    const broker = makeBroker();
+    const service = new ExecutionService(
+      makeRpc({ getExecutionCards: async () => [makeCard("notified")] }),
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "demo",
+    );
+
+    await service.tick(now);
+
+    expect(broker.placeLimitOrder).not.toHaveBeenCalled();
+    expect(broker.placeMarketOrder).not.toHaveBeenCalled();
+    expect(broker.placeStopOrder).not.toHaveBeenCalled();
+  });
+
+  it("submits a claimed approved entry once and protects its confirmed fill", async () => {
+    const card = makeCard("approved");
+    const intents: ExecutionIntentRow[] = [];
+    const recordOrder = vi.fn(async () => "order-id");
+    const placeLimitOrder = vi.fn(async () => entryOrder);
+    const placeStopOrder = vi.fn(async () => stopOrder);
+    const rpc = makeRpc({
+      getExecutionCards: async () => [card],
+      claimApprovedCard: async () => [{ ...card, status: "executing" }],
+      getExecutionIntents: async (id = null) =>
+        intents.filter((intent) => id === null || intent.card_id === id),
+      beginExecutionIntent: async (args) => {
+        const intent = makeIntent(args.p_order_type, `intent-${args.p_order_type}`, {
+          ticker: args.p_ticker,
+          side: args.p_side,
+          quantity: args.p_quantity,
+          orderKind: args.p_order_kind,
+          limitPrice: args.p_limit_price,
+          stopPrice: args.p_stop_price,
+        });
+        intents.push(intent);
+        return [intent];
+      },
+      updateExecutionIntent: async (args) => {
+        const index = intents.findIndex((intent) => intent.id === args.p_intent_id);
+        const current = intents[index];
+        if (index < 0 || current === undefined) {
+          throw new Error("Missing test intent.");
+        }
+        const updated = {
+          ...current,
+          status: args.p_status,
+          broker_order_id: args.p_broker_order_id,
+          error_message: args.p_error_message,
+        };
+        intents[index] = updated;
+        return [updated];
+      },
+      recordOrder,
+    });
+    const broker = {
+      ...makeBroker(),
+      placeLimitOrder,
+      placeStopOrder,
+    };
+    const service = new ExecutionService(
+      rpc,
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "demo",
+    );
+
+    await service.tick(now);
+
+    expect(placeLimitOrder).toHaveBeenCalledWith({
+      ticker: "TSLA_US_EQ",
+      quantity: 1,
+      limitPrice: 100,
+      timeValidity: "DAY",
+    });
+    expect(placeStopOrder).toHaveBeenCalledWith({
+      ticker: "TSLA_US_EQ",
+      quantity: -1,
+      stopPrice: 90,
+      timeValidity: "DAY",
+    });
+    expect(recordOrder).toHaveBeenCalledTimes(2);
+    expect(recordOrder).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        p_order_type: "entry",
+        p_status: "filled",
+        p_quantity: 1,
+        p_fill_price: 100,
+      }),
+    );
+    expect(recordOrder).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        p_order_type: "stop",
+        p_status: "pending",
+        p_quantity: 1,
+      }),
+    );
+  });
+
+  it("reconciles an unknown submission without resending the non-idempotent order", async () => {
+    const card = makeCard("executing");
+    const unknownIntent = {
+      ...makeIntent("entry", "intent-entry", {
+        ticker: "TSLA_US_EQ",
+        side: "buy",
+        quantity: 1,
+        orderKind: "limit",
+        limitPrice: 100,
+        stopPrice: null,
+      }),
+      status: "unknown",
+    };
+    const activeOrder: T212Order = {
+      ...entryOrder,
+      filledQuantity: 0,
+      filledValue: 0,
+      status: "NEW",
+    };
+    const placeLimitOrder = vi.fn(async () => entryOrder);
+    const updateExecutionIntent = vi.fn(async (args) => [
+      {
+        ...unknownIntent,
+        status: args.p_status,
+        broker_order_id: args.p_broker_order_id,
+        error_message: args.p_error_message,
+      },
+    ]);
+    const recordOrder = vi.fn(async () => "order-id");
+    const rpc = makeRpc({
+      getExecutionCards: async () => [card],
+      getExecutionIntents: async () => [unknownIntent],
+      updateExecutionIntent,
+      getOrders: async () => [],
+      recordOrder,
+    });
+    const broker = {
+      ...makeBroker(),
+      getPendingOrders: vi.fn(async () => [activeOrder]),
+      getOrderById: vi.fn(async () => activeOrder),
+      placeLimitOrder,
+    };
+    const service = new ExecutionService(
+      rpc,
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "demo",
+    );
+
+    await service.tick(now);
+
+    expect(updateExecutionIntent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        p_intent_id: "intent-entry",
+        p_status: "submitted",
+        p_broker_order_id: "42",
+      }),
+    );
+    expect(recordOrder).toHaveBeenCalledOnce();
+    expect(placeLimitOrder).not.toHaveBeenCalled();
+  });
+});

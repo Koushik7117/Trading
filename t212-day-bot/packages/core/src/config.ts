@@ -46,6 +46,7 @@ export const botConfigSchema = z
       .object({
         entryType: z.enum(["limit", "market"]),
         flatByNy: clockTimeSchema,
+        executionTimeoutSeconds: z.number().int().min(5).max(900),
       })
       .strict(),
     notify: z

@@ -619,9 +619,14 @@ export class CandidatePipeline {
         dayState: state.dayState
           ? ({
               trade_date: fixtureTime.slice(0, 10),
+              environment: this.options.environment,
               starting_equity_gbp: state.account.cashAvailableToTradeGbp,
               realised_pnl_gbp: state.dayState.realised_pnl_gbp,
               unrealised_pnl_gbp: state.dayState.unrealised_pnl_gbp,
+              daily_pnl_gbp:
+                state.dayState.realised_pnl_gbp +
+                state.dayState.unrealised_pnl_gbp,
+              committed_risk_gbp: 0,
               halted: state.dayState.halted,
               updated_at: fixtureTime,
             } satisfies DayStateRow)
@@ -670,8 +675,8 @@ export class CandidatePipeline {
     const [watchlistRows, killSwitch, dayRows, orders] = await Promise.all([
       this.options.rpc.getWatchlist(),
       this.options.rpc.getKillSwitch(),
-      this.options.rpc.getDayState(clock.date),
-      this.options.rpc.getOrders(null, 500),
+      this.options.rpc.getDayState(clock.date, this.options.environment),
+      this.options.rpc.getOrders(null, 500, this.options.environment),
     ]);
     if (dayRows.length > 1) {
       throw new Error(
@@ -850,9 +855,11 @@ export class CandidatePipeline {
       return "No day-state starting-equity baseline exists for this trading day.";
     }
     if (inputs.dayState !== null) {
-      const lossGbp =
+      const currentPnlGbp =
         inputs.currentPnlGbp ??
         inputs.dayState.realised_pnl_gbp + inputs.dayState.unrealised_pnl_gbp;
+      const lossGbp =
+        currentPnlGbp - inputs.dayState.committed_risk_gbp;
       const softLossGbp =
         (this.options.config.risk.dailyLossLimitGbp *
           this.options.config.risk.softLimitPct) /

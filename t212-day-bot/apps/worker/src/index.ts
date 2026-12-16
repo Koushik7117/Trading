@@ -1,16 +1,19 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import {
-  createOfflinePipeline,
-  createLivePipeline,
-} from "./candidate-pipeline.js";
+import { createLogger } from "@t212/core";
+import { createOfflinePipeline, createLivePipeline } from "./candidate-pipeline.js";
 import {
   CandidateCardService,
   loadApprovalCardConfiguration,
 } from "./card-service.js";
+import { ExecutionService } from "./execution-service.js";
 import { createNotifier } from "./notifier.js";
+import { PackBridge } from "./pack-bridge.js";
+import { RiskMonitor } from "./risk-monitor.js";
 import { CycleScheduler } from "./scheduler.js";
 import { validateStartup } from "./startup.js";
+
+const logger = createLogger();
 
 const envFile = fileURLToPath(new URL("../../../.env", import.meta.url));
 if (existsSync(envFile)) {
@@ -32,18 +35,60 @@ if (offline) {
   console.log(JSON.stringify(result, null, 2));
 } else {
   const pipeline = createLivePipeline(startup.config, startup.environment);
-  if (pipeline.options.rpc === undefined) {
-    throw new Error("Live candidate scans require the Supabase RPC client.");
+  const { rpc, broker } = pipeline.options;
+  if (rpc === undefined || broker === undefined) {
+    throw new Error(
+      "Live execution requires the Supabase RPC and Trading 212 clients.",
+    );
   }
+  await broker.getInstruments();
+  const pack = new PackBridge();
   const cardService = new CandidateCardService(
-    pipeline.options.rpc,
+    rpc,
     createNotifier(startup.config),
     startup.config,
     startup.environment,
     loadApprovalCardConfiguration(),
   );
+  const executionService = new ExecutionService(
+    rpc,
+    broker,
+    pack,
+    cardService,
+    startup.config,
+    startup.environment,
+  );
+  const riskMonitor = new RiskMonitor(
+    rpc,
+    broker,
+    pack,
+    cardService,
+    startup.config,
+    startup.environment,
+  );
+
+  await riskMonitor.tick();
+  await executionService.tick();
+  setInterval(() => {
+    void executionService.tick().catch((error: unknown) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        "Execution cycle failed",
+      );
+    });
+  }, 1_000);
+  setInterval(() => {
+    void riskMonitor.tick().catch((error: unknown) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        "Daily risk cycle failed",
+      );
+    });
+  }, 30_000);
+
   new CycleScheduler(pipeline, startup.config, {
     maintenance: async () => {
+      await riskMonitor.tick();
       await cardService.expirePendingCards();
     },
     onCycle: async (result) => {

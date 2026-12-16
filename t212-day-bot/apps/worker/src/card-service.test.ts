@@ -111,7 +111,15 @@ function makeRpc(
     claimApprovedCard: async () => [baseCard],
     recordOrder: async () => "order-id",
     updateDayState: async () => [],
+    initializeDayState: async () => [],
+    updateDailyRisk: async () => [],
+    haltDay: async () => true,
     getDayState: async () => [],
+    getExecutionCards: async () => [],
+    beginExecutionIntent: async () => [],
+    updateExecutionIntent: async () => [],
+    getExecutionIntents: async () => [],
+    failTradeCard: async () => true,
     setKillSwitch: async () => true,
     getKillSwitch: async () => false,
     logEvent: async () => "audit-id",
@@ -204,7 +212,7 @@ describe("approval card service", () => {
     });
     const service = new CandidateCardService(
       rpc,
-      { send } satisfies Notifier,
+      { send, sendAlert: async () => undefined } satisfies Notifier,
       config,
       "demo",
       approval,
@@ -248,6 +256,7 @@ describe("approval card service", () => {
         send: async () => {
           throw new NotificationDeliveryError("Email delivery failed.", baseCard.id);
         },
+        sendAlert: async () => undefined,
       },
       config,
       "demo",
@@ -271,11 +280,56 @@ describe("approval card service", () => {
     );
   });
 
+  it("creates and notifies a separately approved exit card", async () => {
+    let args: Parameters<BotRpcApi["createTradeCard"]>[0] | undefined;
+    const auditEvents: string[] = [];
+    const send = vi.fn<Notifier["send"]>(async () => undefined);
+    const service = new CandidateCardService(
+      makeRpc({
+        createTradeCard: async (value) => {
+          args = value;
+          return baseCard.id;
+        },
+        logEvent: async (eventType) => {
+          auditEvents.push(eventType);
+          return "audit-id";
+        },
+      }),
+      { send, sendAlert: async () => undefined },
+      config,
+      "demo",
+      approval,
+    );
+
+    await expect(
+      service.createExitCard({
+        ticker: "TSLA",
+        quantity: 2,
+        referencePrice: 100,
+        setupName: "target-exit",
+        reason: "The target was reached.",
+      }),
+    ).resolves.toBe(baseCard.id);
+
+    expect(args).toMatchObject({
+      p_ticker: "TSLA",
+      p_side: "sell",
+      p_quantity: 2,
+      p_reference_price: 100,
+      p_entry_type: "market",
+      p_max_loss_gbp: 0,
+      p_setup_name: "target-exit",
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(auditEvents).toContain("trade_card.exit_proposed");
+    expect(auditEvents).toContain("trade_card.exit_notified");
+  });
+
   it("expires cards through the audited worker RPC", async () => {
     const expireCards = vi.fn(async () => 2);
     const service = new CandidateCardService(
       makeRpc({ expireCards }),
-      { send: async () => undefined },
+      { send: async () => undefined, sendAlert: async () => undefined },
       config,
       "demo",
       approval,
@@ -336,6 +390,20 @@ describe("email notifier", () => {
     expect(sent[0]?.text).toContain("Reject page:");
     expect(sent[0]?.html).toContain("&lt;Breakout&gt; &amp; news");
     expect(sent[0]?.html).toContain("not financial advice");
+  });
+
+  it("sends safety alerts with an environment label", async () => {
+    const sent: Parameters<MailTransport["sendMail"]>[0][] = [];
+    const notifier = new EmailNotifier(
+      "worker@example.test",
+      "owner@example.test",
+      { sendMail: async (message) => sent.push(message) },
+    );
+
+    await notifier.sendAlert("demo", "Daily loss limit", "Trading halted.");
+
+    expect(sent[0]?.subject).toBe("[DEMO] T212 safety alert: Daily loss limit");
+    expect(sent[0]?.text).toContain("Trading halted.");
   });
 
   it("fails clearly when Telegram is configured but not enabled", () => {

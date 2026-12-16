@@ -3,6 +3,7 @@ import type {
   AuditLogRow,
   Database,
   DayStateRow,
+  ExecutionIntentRow,
   Json,
   OrderRow,
   TradeCardRow,
@@ -69,12 +70,44 @@ export interface BotRpcApi {
     rawToken: string,
     decision: "approved" | "rejected",
   ): Promise<TradeCardRow[]>;
-  claimApprovedCard(cardId: string): Promise<TradeCardRow[]>;
+  claimApprovedCard(
+    cardId: string,
+    maxTradesPerDay: number,
+  ): Promise<TradeCardRow[]>;
+  getExecutionCards(environment: TradingEnvironment): Promise<TradeCardRow[]>;
+  beginExecutionIntent(
+    args: Database["public"]["Functions"]["rpc_begin_execution_intent"]["Args"],
+  ): Promise<ExecutionIntentRow[]>;
+  updateExecutionIntent(
+    args: Database["public"]["Functions"]["rpc_update_execution_intent"]["Args"],
+  ): Promise<ExecutionIntentRow[]>;
+  getExecutionIntents(cardId?: string | null): Promise<ExecutionIntentRow[]>;
+  failTradeCard(cardId: string, reason: string): Promise<boolean>;
   recordOrder(
     args: Database["public"]["Functions"]["rpc_record_order"]["Args"],
   ): Promise<string>;
   updateDayState(args: UpdateDayStateArgs): Promise<DayStateRow[]>;
-  getDayState(tradeDate: string): Promise<DayStateRow[]>;
+  initializeDayState(
+    tradeDate: string,
+    startingEquityGbp: number,
+    environment: TradingEnvironment,
+  ): Promise<DayStateRow[]>;
+  updateDailyRisk(args: {
+    p_trade_date: string;
+    p_environment: TradingEnvironment;
+    p_daily_pnl_gbp: number;
+    p_committed_risk_gbp: number;
+    p_halt: boolean;
+  }): Promise<DayStateRow[]>;
+  haltDay(
+    tradeDate: string,
+    environment: TradingEnvironment,
+    reason: string,
+  ): Promise<boolean>;
+  getDayState(
+    tradeDate: string,
+    environment: TradingEnvironment,
+  ): Promise<DayStateRow[]>;
   setKillSwitch(
     enabled: boolean,
     environment: TradingEnvironment,
@@ -86,7 +119,11 @@ export interface BotRpcApi {
     cardId: string | null,
     details: Json,
   ): Promise<string>;
-  getOrders(cardId?: string | null, limit?: number): Promise<OrderRow[]>;
+  getOrders(
+    cardId?: string | null,
+    limit?: number,
+    environment?: TradingEnvironment,
+  ): Promise<OrderRow[]>;
   getAuditLog(limit?: number, before?: string | null): Promise<AuditLogRow[]>;
 }
 
@@ -134,13 +171,60 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
           p_decision: decision,
         }),
       ),
-    claimApprovedCard: (cardId) =>
-      unwrapRpc(client.rpc("rpc_claim_approved_card", { p_card_id: cardId })),
+    claimApprovedCard: (cardId, maxTradesPerDay) =>
+      unwrapRpc(
+        client.rpc("rpc_claim_approved_card", {
+          p_card_id: cardId,
+          p_max_trades: maxTradesPerDay,
+        }),
+      ),
+    getExecutionCards: (environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_execution_cards", { p_environment: environment }),
+      ),
+    beginExecutionIntent: (args) =>
+      unwrapRpc(client.rpc("rpc_begin_execution_intent", args)),
+    updateExecutionIntent: (args) =>
+      unwrapRpc(client.rpc("rpc_update_execution_intent", args)),
+    getExecutionIntents: (cardId = null) =>
+      unwrapRpc(
+        client.rpc("rpc_get_execution_intents", { p_card_id: cardId }),
+      ),
+    failTradeCard: (cardId, reason) =>
+      unwrapRpc(
+        client.rpc("rpc_fail_trade_card", {
+          p_card_id: cardId,
+          p_reason: reason,
+        }),
+      ),
     recordOrder: (args) => unwrapRpc(client.rpc("rpc_record_order", args)),
     updateDayState: (args) =>
       unwrapRpc(client.rpc("rpc_update_day_state", args)),
-    getDayState: (tradeDate) =>
-      unwrapRpc(client.rpc("rpc_get_day_state", { p_trade_date: tradeDate })),
+    initializeDayState: (tradeDate, startingEquityGbp, environment) =>
+      unwrapRpc(
+        client.rpc("rpc_initialize_day_state", {
+          p_trade_date: tradeDate,
+          p_starting_equity_gbp: startingEquityGbp,
+          p_environment: environment,
+        }),
+      ),
+    updateDailyRisk: (args) =>
+      unwrapRpc(client.rpc("rpc_update_daily_risk", args)),
+    haltDay: (tradeDate, environment, reason) =>
+      unwrapRpc(
+        client.rpc("rpc_halt_day", {
+          p_trade_date: tradeDate,
+          p_environment: environment,
+          p_reason: reason,
+        }),
+      ),
+    getDayState: (tradeDate, environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_day_state_for_environment", {
+          p_trade_date: tradeDate,
+          p_environment: environment,
+        }),
+      ),
     setKillSwitch: (enabled, environment) =>
       unwrapRpc(
         client.rpc("rpc_set_kill_switch", {
@@ -158,10 +242,21 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
           p_details: details,
         }),
       ),
-    getOrders: (cardId = null, limit = 100) =>
-      unwrapRpc(
-        client.rpc("rpc_get_orders", { p_card_id: cardId, p_limit: limit }),
-      ),
+    getOrders: (cardId = null, limit = 100, environment) =>
+      environment === undefined
+        ? unwrapRpc(
+            client.rpc("rpc_get_orders", {
+              p_card_id: cardId,
+              p_limit: limit,
+            }),
+          )
+        : unwrapRpc(
+            client.rpc("rpc_get_orders_for_environment", {
+              p_environment: environment,
+              p_card_id: cardId,
+              p_limit: limit,
+            }),
+          ),
     getAuditLog: (limit = 100, before = null) =>
       unwrapRpc(
         client.rpc("rpc_get_audit_log", { p_limit: limit, p_before: before }),

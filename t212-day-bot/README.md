@@ -1,8 +1,8 @@
 # T212 Day Bot
 
 A human-in-the-loop Trading 212 Stocks & Shares ISA assistant. The project is
-an npm workspaces monorepo. Database schema and RPC-only access are in place;
-brokerage and trade approval flows will be added in later phases.
+an npm workspaces monorepo with Supabase RPC-only data access, approval cards,
+and a demo-first order executor.
 
 ## Safety
 
@@ -16,8 +16,8 @@ brokerage and trade approval flows will be added in later phases.
   before using the API. This software is for personal use only.
 - **Not financial advice:** this software reads delayed public data and does
   arithmetic; it is not financial advice. Most day traders lose money.
-- **Phase 3 is proposal-only:** scheduled scans create in-memory candidates;
-  they do not create trade cards or place orders.
+- **Phase 5 is not live-certified:** no live orders have been validated. Verify
+  the complete workflow on the demo ISA before considering any live use.
 
 Do not put credentials in source control. `.env.example` lists variable names
 only; set actual values in your local environment.
@@ -57,7 +57,8 @@ Supabase worker credentials and the selected Trading 212 environment's
 read-only API credentials, plus a day-state row with starting equity for the
 current trading day. Candidates are checked through the vendored
 scanner, news, entry, exit, time-machine, budget, and risk tools; this phase
-does not create trade cards or place orders.
+produces candidate proposals. In the live worker, proposals become approval
+cards; orders are handled only by the Phase 5 executor after approval.
 
 To exercise the full fixture pipeline without Supabase, broker credentials, or
 network access:
@@ -92,8 +93,12 @@ in `packages/core`; application roles have no direct table privileges. To
 install the schema without the Supabase CLI or Docker, open your Supabase
 project's **SQL Editor**, paste and run
 `supabase/migrations/20261215213000_phase1_schema_rpc.sql` once, followed by
-`supabase/migrations/20261216100000_phase4_card_idempotency.sql`. The SQL file
+`supabase/migrations/20261216100000_phase4_card_idempotency.sql` and then
+`supabase/migrations/20261216113000_phase5_execution.sql`. Run each complete
+file once, in that order. Do not run migration files piecemeal. The SQL file
 under `supabase/tests/` is a test, not a migration; do not run it as setup SQL.
+Phase 5 adds environment-specific daily risk state, execution-intent
+reconciliation, and the atomic daily-trade-limit claim RPC.
 
 Set the owner email once through the worker RPC using the service-role key
 before enabling owner-only dashboard functions. Approval tokens are hashed
@@ -127,3 +132,37 @@ own provider; the worker's `SMTP_*` settings deliver trade-card messages.
 Telegram is not yet enabled. Adding `telegram` to `notify.channels` deliberately
 fails worker startup with a clear error; do not add Telegram credentials until
 the notifier is implemented. No chat-based approval is supported.
+
+## Order execution and daily risk (Phase 5)
+
+The worker claims only approved, unexpired cards. It rechecks the kill switch,
+daily halt and trade limit, card fingerprint, price freshness/drift, position
+size, and pending-order conflicts before submission. Broker writes are never
+automatically retried: a durable execution intent is stored first, and
+uncertain submissions halt the day and require reconciliation rather than a
+blind resend. Approved entries are polled at one-second-or-slower intervals;
+unfilled orders are cancelled at `order.executionTimeoutSeconds`. A confirmed
+entry fill is followed by a protective stop. Target, flat-by-close, and
+emergency flatten actions are separate sell cards and still require explicit
+approval.
+
+The daily risk monitor runs every 30 seconds and before scans. It records
+current account equity against the New York trading-day baseline and includes
+estimated stop-loss risk for open positions. The soft threshold blocks new
+cards; reaching the hard limit halts the day, cancels known pending entries,
+alerts through the configured channels, and proposes flatten cards. Set
+`risk.dailyLossLimitGbp`, `risk.softLimitPct`, `risk.maxTradesPerDay`, and
+`risk.maxPositionGbp` deliberately in `config/bot.config.json`.
+
+For demo execution, configure the selected demo API key with the Trading 212
+`orders:execute` and `history:orders` scopes in addition to the account,
+instrument, position, and pending-order read scopes. Validate only against the
+demo ISA; do not use live credentials as a test substitute. The worker reads
+`T212_API_KEY_DEMO` / `T212_API_SECRET_DEMO` by default, plus the Supabase
+service-role and approval/SMTP settings described above. Keep all of these
+values local and never place them in browser variables or logs.
+
+The executor uses delayed public quotes for checks and arithmetic; it does not
+guarantee execution prices or eliminate market risk. Review the Trading 212 API
+terms and configured limits before running it, and keep the kill switch
+available. This is not financial advice; most day traders lose money.

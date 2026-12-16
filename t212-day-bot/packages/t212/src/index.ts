@@ -8,14 +8,22 @@ import {
 } from "./errors.js";
 import {
   accountSummarySchema,
+  historicalOrderSchema,
   instrumentsResponseSchema,
+  limitOrderRequestSchema,
+  marketOrderRequestSchema,
   orderSchema,
   pendingOrdersResponseSchema,
   positionsResponseSchema,
+  stopOrderRequestSchema,
   type T212AccountSummary,
   type T212Instrument,
+  type T212HistoricalOrder,
+  type T212LimitOrderRequest,
+  type T212MarketOrderRequest,
   type T212Order,
   type T212Position,
+  type T212StopOrderRequest,
 } from "./schemas.js";
 import { TickerMapNotLoadedError, UsTickerMap } from "./ticker-map.js";
 
@@ -219,11 +227,75 @@ export class Trading212Client {
     return this.#getJson("/equity/orders", pendingOrdersResponseSchema);
   }
 
+  getOrderHistory(
+    ticker: string,
+    limit = 50,
+  ): Promise<T212HistoricalOrder[]> {
+    if (!/^[A-Z0-9.]+_US_EQ$/.test(ticker)) {
+      throw new RangeError("Order history requires a US-equity ticker.");
+    }
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+      throw new RangeError("Order history limit must be between 1 and 50.");
+    }
+    return this.getPaginated(
+      `/equity/history/orders?limit=${limit}&ticker=${encodeURIComponent(ticker)}`,
+      historicalOrderSchema,
+    );
+  }
+
   getOrderById(id: number): Promise<T212Order> {
     if (!Number.isSafeInteger(id) || id < 1) {
       throw new RangeError("Order id must be a positive safe integer.");
     }
     return this.#getJson(`/equity/orders/${id}`, orderSchema);
+  }
+
+  placeMarketOrder(request: T212MarketOrderRequest): Promise<T212Order> {
+    const body = marketOrderRequestSchema.parse(request);
+    return this.#writeJson("/equity/orders/market", body);
+  }
+
+  placeLimitOrder(request: T212LimitOrderRequest): Promise<T212Order> {
+    const body = limitOrderRequestSchema.parse(request);
+    return this.#writeJson("/equity/orders/limit", body);
+  }
+
+  placeStopOrder(request: T212StopOrderRequest): Promise<T212Order> {
+    const body = stopOrderRequestSchema.parse(request);
+    return this.#writeJson("/equity/orders/stop", body);
+  }
+
+  async cancelOrder(id: number): Promise<void> {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      throw new RangeError("Order id must be a positive safe integer.");
+    }
+    const url = this.#resolveUrl(`/equity/orders/${id}`);
+    const endpoint = this.#endpoint(url);
+    let response: Response;
+    try {
+      response = await this.#rateLimiter.run(
+        endpoint,
+        this.#minimumIntervalMs(endpoint, "DELETE"),
+        () =>
+          fetch(url, {
+            method: "DELETE",
+            headers: { Authorization: this.#authorization },
+            signal: AbortSignal.timeout(requestTimeoutMs),
+          }),
+      );
+    } catch (cause) {
+      throw new T212NetworkError(
+        `Trading 212 cancellation request for order ${id} failed or timed out; cancellation may still have been accepted.`,
+        this.environment,
+        endpoint,
+        { cause },
+      );
+    }
+    if (!response.ok) {
+      await response.arrayBuffer();
+      this.#throwApiError(endpoint, response.status);
+    }
+    await response.arrayBuffer();
   }
 
   async getInstruments(): Promise<T212Instrument[]> {
@@ -452,18 +524,112 @@ export class Trading212Client {
     return parsed.data;
   }
 
-  #minimumIntervalMs(endpoint: string): number {
+  #minimumIntervalMs(
+    endpoint: string,
+    method: "GET" | "POST" | "DELETE" = "GET",
+  ): number {
+    if (method === "POST") {
+      if (
+        endpoint === "/equity/orders/limit" ||
+        endpoint === "/equity/orders/stop"
+      ) {
+        return 2_000;
+      }
+      if (endpoint === "/equity/orders/market") {
+        return 1_200;
+      }
+    }
+    if (method === "DELETE") {
+      return 1_200;
+    }
     switch (endpoint) {
       case "/equity/account/summary":
       case "/equity/orders":
         return 5_000;
       case "/equity/metadata/instruments":
         return 50_000;
+      case "/equity/history/orders":
+        return 3_000;
       case "/equity/positions":
         return 1_000;
       default:
         return /^\/equity\/orders\/\d+$/.test(endpoint) ? 1_000 : 0;
     }
+  }
+
+  async #writeJson(path: string, body: unknown): Promise<T212Order> {
+    const url = this.#resolveUrl(path);
+    const endpoint = this.#endpoint(url);
+    let response: Response;
+    try {
+      response = await this.#rateLimiter.run(
+        endpoint,
+        this.#minimumIntervalMs(endpoint, "POST"),
+        () =>
+          fetch(url, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              Authorization: this.#authorization,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(requestTimeoutMs),
+          }),
+      );
+    } catch (cause) {
+      throw new T212NetworkError(
+        `Trading 212 order submission to ${endpoint} failed or timed out; the order may still have been accepted.`,
+        this.environment,
+        endpoint,
+        { cause },
+      );
+    }
+
+    if (!response.ok) {
+      await response.arrayBuffer();
+      this.#throwApiError(endpoint, response.status);
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(await response.text()) as unknown;
+    } catch (cause) {
+      throw new T212ResponseError(
+        `Trading 212 returned invalid JSON for ${endpoint}; the order may have been accepted.`,
+        endpoint,
+        { cause },
+      );
+    }
+    const parsed = orderSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new T212ResponseError(
+        `Trading 212 returned an unexpected response for ${endpoint}: ${parsed.error.message}; the order may have been accepted.`,
+        endpoint,
+        { cause: parsed.error },
+      );
+    }
+    return parsed.data;
+  }
+
+  #throwApiError(endpoint: string, status: number): never {
+    if (status === 401) {
+      throw new T212AuthenticationError(this.environment, endpoint);
+    }
+    if (status === 403) {
+      throw new T212ApiError(
+        `Trading 212 denied access to ${endpoint}; verify that the API key has the required permission.`,
+        this.environment,
+        endpoint,
+        status,
+      );
+    }
+    throw new T212ApiError(
+      `Trading 212 returned HTTP ${status} for ${endpoint}.`,
+      this.environment,
+      endpoint,
+      status,
+    );
   }
 }
 
@@ -481,6 +647,10 @@ export {
 export type {
   T212AccountSummary,
   T212Instrument,
+  T212HistoricalOrder,
+  T212LimitOrderRequest,
+  T212MarketOrderRequest,
   T212Order,
   T212Position,
+  T212StopOrderRequest,
 } from "./schemas.js";
