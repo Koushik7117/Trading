@@ -6,6 +6,7 @@ export { createLogger } from "./logger.js";
 export {
   createBrowserRpcApi,
   createWorkerRpcApi,
+  SupabaseRpcError,
   type BotRpcApi,
 } from "./rpc.js";
 export type {

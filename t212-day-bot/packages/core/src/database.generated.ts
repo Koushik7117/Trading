@@ -32,6 +32,7 @@ export type TradeCardRow = {
   expires_at: string | null;
   fingerprint: string;
   status: string;
+  candidate_date: string;
   created_at: string;
   updated_at: string;
 };
@@ -103,6 +104,7 @@ export type Database = {
           expires_at?: string | null;
           fingerprint: string;
           status?: string;
+          candidate_date?: string;
           created_at?: string;
           updated_at?: string;
         };

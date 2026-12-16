@@ -14,16 +14,45 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  padding: 2rem 1rem;
   display: grid;
   place-items: center;
 }
 
-main {
-  width: min(100% - 2rem, 42rem);
-  padding: 3rem;
+button,
+input {
+  font: inherit;
+}
+
+.approval-shell {
+  position: relative;
+  width: min(100%, 48rem);
+  padding: clamp(1.25rem, 5vw, 3rem);
   border: 1px solid #344450;
   border-radius: 1rem;
   background: #17232d;
+  box-shadow: 0 1.5rem 5rem #0005;
+}
+
+.environment-banner {
+  margin: calc(clamp(1.25rem, 5vw, 3rem) * -1);
+  margin-bottom: 2rem;
+  padding: 0.7rem 1rem;
+  border-radius: 1rem 1rem 0 0;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.environment-banner.demo {
+  color: #0c3625;
+  background: #7de0b2;
+}
+
+.environment-banner.live {
+  color: white;
+  background: #b42332;
 }
 
 .eyebrow {
@@ -31,20 +60,174 @@ main {
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 h1 {
-  margin-bottom: 0.5rem;
-  font-size: clamp(2rem, 6vw, 3.5rem);
+  margin: 0 0 0.5rem;
+  font-size: clamp(2rem, 6vw, 3.25rem);
 }
 
-.status {
+h2 {
+  margin-top: 0;
+}
+
+.intro {
+  max-width: 40rem;
+  color: #b7c2cc;
+  line-height: 1.6;
+}
+
+.panel {
+  margin-top: 1.5rem;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid #344450;
+  border-radius: 0.8rem;
+  background: #111b23;
+}
+
+.panel p {
+  line-height: 1.55;
+}
+
+.card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.card-heading h2 {
+  margin-bottom: 0;
+}
+
+.status-pill {
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #7de0b2;
+  border-radius: 999px;
   color: #7de0b2;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.trade-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+.trade-details div {
+  min-width: 0;
+}
+
+.trade-details dt {
+  color: #93a2ad;
+  font-size: 0.8rem;
+}
+
+.trade-details dd {
+  margin: 0.25rem 0 0;
+  font-size: 1.05rem;
   font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fingerprint {
+  color: #93a2ad;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+code {
+  color: #c4d9e5;
+}
+
+.headlines {
+  padding-left: 1.25rem;
+  line-height: 1.6;
+}
+
+a {
+  color: #92cef0;
+}
+
+form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+input {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #536775;
+  border-radius: 0.4rem;
+  color: #e8edf2;
+  background: #17232d;
+}
+
+button {
+  min-height: 2.8rem;
+  padding: 0.7rem 1rem;
+  border: 0;
+  border-radius: 0.45rem;
+  color: #101820;
+  background: #c4d9e5;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.decision-actions button {
+  flex: 1 1 10rem;
+}
+
+.approve-button {
+  color: #0c3625;
+  background: #7de0b2;
+}
+
+.reject-button {
+  color: white;
+  background: #a9434c;
+}
+
+.error-text {
+  color: #ff9a9f;
 }
 
 .disclaimer {
   margin-top: 2rem;
   color: #b7c2cc;
   font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  body {
+    padding: 0;
+    place-items: stretch;
+  }
+
+  .approval-shell {
+    width: 100%;
+    min-height: 100vh;
+    border-radius: 0;
+  }
+
+  .environment-banner {
+    border-radius: 0;
+  }
 }

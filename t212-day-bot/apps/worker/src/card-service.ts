@@ -1,0 +1,340 @@
+import { createHmac, randomBytes, createHash } from "node:crypto";
+import type {
+  BotConfig,
+  BotRpcApi,
+  Json,
+  TradingEnvironment,
+} from "@t212/core";
+import { createLogger, SupabaseRpcError } from "@t212/core";
+import { candidateSchema, type Candidate } from "./pack-schemas.js";
+import type { CandidateSkip, PipelineResult } from "./candidate-pipeline.js";
+import {
+  NotificationDeliveryError,
+  type Notifier,
+} from "./notifier.js";
+
+const logger = createLogger();
+
+export interface ApprovalCardConfiguration {
+  baseUrl: string;
+  hmacSecret: string;
+  ownerEmail: string;
+}
+
+interface CanonicalOrderFields {
+  ticker: string;
+  side: "buy" | "sell";
+  quantity: number;
+  entryType: "market" | "limit";
+  limitPrice: number | null;
+  stopPrice: number | null;
+  targetPrice: number | null;
+}
+
+export class CandidateCardService {
+  constructor(
+    readonly rpc: BotRpcApi,
+    readonly notifier: Notifier,
+    readonly config: BotConfig,
+    readonly environment: TradingEnvironment,
+    readonly approval: ApprovalCardConfiguration,
+  ) {
+    validateApprovalConfiguration(approval);
+  }
+
+  async processCycle(result: PipelineResult): Promise<void> {
+    for (const skipped of result.skipped) {
+      await this.#auditSkipped(skipped, result.date);
+    }
+    for (const candidate of result.candidates) {
+      try {
+        await this.#createAndNotify(candidate);
+      } catch (error) {
+        await this.rpc.logEvent(
+          "candidate.card_failed",
+          this.environment,
+          null,
+          {
+            ticker: candidate.ticker,
+            setup: candidate.setup,
+            error: error instanceof Error ? error.message : "Unknown failure.",
+          },
+        );
+        throw error;
+      }
+    }
+    if (result.gated !== null) {
+      await this.rpc.logEvent(
+        "scan.gated",
+        this.environment,
+        null,
+        { date: result.date, reason: result.gated },
+      );
+    }
+    await this.rpc.logEvent(
+      "scan.completed",
+      this.environment,
+      null,
+      {
+        date: result.date,
+        scanned: result.scanned,
+        candidates: result.candidates.length,
+        skipped: result.skipped.length,
+      },
+    );
+  }
+
+  async expirePendingCards(): Promise<number> {
+    const expired = await this.rpc.expireCards();
+    if (expired > 0) {
+      logger.info({ expired }, "Expired approval cards");
+    }
+    return expired;
+  }
+
+  async #auditSkipped(skip: CandidateSkip, date: string): Promise<void> {
+    await this.rpc.logEvent(
+      "candidate.skipped",
+      this.environment,
+      null,
+      {
+        date,
+        ticker: skip.ticker,
+        setup: skip.setup,
+        stage: skip.stage,
+        reason: skip.reason,
+      },
+    );
+  }
+
+  async #createAndNotify(unparsedCandidate: Candidate): Promise<void> {
+    const candidate = candidateSchema.parse(unparsedCandidate);
+    if (candidate.environment !== this.environment) {
+      throw new Error(
+        `Candidate ${candidate.ticker} environment does not match the worker.`,
+      );
+    }
+
+    const orderFields = canonicalOrderFields(candidate, this.config);
+    const fingerprint = fingerprintOrder(orderFields);
+    const headlines = candidate.news
+      .slice()
+      .sort((left, right) => {
+        if (left.important !== right.important) {
+          return left.important ? -1 : 1;
+        }
+        if (left.new !== right.new) {
+          return left.new ? -1 : 1;
+        }
+        return (right.time ?? "").localeCompare(left.time ?? "");
+      })
+      .slice(0, 3)
+      .map((item) => ({
+        title: item.title,
+        source: item.source,
+        ticker: item.ticker,
+        url: item.link,
+        time: item.time,
+      })) as Json;
+
+    let cardId: string;
+    try {
+      cardId = await this.rpc.createTradeCard({
+        p_ticker: candidate.ticker,
+        p_side: orderFields.side,
+        p_quantity: orderFields.quantity,
+        p_reference_price: candidate.entryPrice,
+        p_entry_type: orderFields.entryType,
+        p_limit_price: orderFields.limitPrice,
+        p_stop_price: orderFields.stopPrice,
+        p_target_price: orderFields.targetPrice,
+        p_max_loss_gbp: roundMoney(candidate.maxLossGbp),
+        p_setup_name: candidate.setup,
+        p_environment: this.environment,
+        p_fingerprint: fingerprint,
+        p_time_machine_odds: roundMoney(candidate.timeMachineOdds * 100),
+        p_headlines: headlines,
+      });
+    } catch (error) {
+      if (!(error instanceof SupabaseRpcError) || error.code !== "23505") {
+        throw error;
+      }
+      await this.rpc.logEvent(
+        "candidate.duplicate",
+        this.environment,
+        null,
+        { ticker: candidate.ticker, setup: candidate.setup },
+      );
+      return;
+    }
+    await this.rpc.logEvent(
+      "candidate.card_created",
+      this.environment,
+      cardId,
+      {
+        ticker: candidate.ticker,
+        setup: candidate.setup,
+        fingerprint,
+      },
+    );
+    const rawToken = signApprovalToken(
+      cardId,
+      this.approval.hmacSecret,
+      this.config.card.expiryMinutes,
+    );
+    const rows = await this.rpc.markTradeCardNotified(
+      cardId,
+      rawToken,
+      this.config.card.expiryMinutes,
+    );
+    const card = rows[0];
+    if (card === undefined) {
+      throw new Error(`Notification RPC returned no card for ${cardId}.`);
+    }
+    const approveUrl = approvalUrl(this.approval.baseUrl, cardId, rawToken, "approve");
+    const rejectUrl = approvalUrl(this.approval.baseUrl, cardId, rawToken, "reject");
+
+    try {
+      await this.notifier.send(card, approveUrl, rejectUrl);
+    } catch (error) {
+      await this.rpc.logEvent(
+        "trade_card.notification_failed",
+        this.environment,
+        cardId,
+        { channel: "email", reason: "Email delivery failed." },
+      );
+      if (error instanceof NotificationDeliveryError) {
+        logger.error(
+          { cardId, ticker: card.ticker, error: error.message },
+          "Trade-card notification failed",
+        );
+      }
+      throw error;
+    }
+    await this.rpc.logEvent(
+      "trade_card.email_sent",
+      this.environment,
+      cardId,
+      { to: this.approval.ownerEmail },
+    );
+  }
+}
+
+export function canonicalOrderFields(
+  candidate: Candidate,
+  config: BotConfig,
+): CanonicalOrderFields {
+  return {
+    ticker: candidate.ticker.toUpperCase(),
+    side: "buy",
+    quantity: candidate.quantity,
+    entryType: config.order.entryType,
+    limitPrice:
+      config.order.entryType === "limit" ? candidate.entryPrice : null,
+    stopPrice: candidate.stopPrice,
+    targetPrice: candidate.targetPrice,
+  };
+}
+
+export function fingerprintOrder(fields: CanonicalOrderFields): string {
+  return createHash("sha256")
+    .update(canonicalJson(fields), "utf8")
+    .digest("hex");
+}
+
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+    .join(",")}}`;
+}
+
+export function signApprovalToken(
+  cardId: string,
+  secret: string,
+  expiresInMinutes: number,
+  nowMs = Date.now(),
+): string {
+  if (Buffer.byteLength(secret, "utf8") < 32) {
+    throw new Error("APPROVAL_HMAC_SECRET must contain at least 32 bytes.");
+  }
+  const payload = Buffer.from(
+    JSON.stringify({
+      cardId,
+      expiresAt: nowMs + expiresInMinutes * 60_000,
+      nonce: randomBytes(32).toString("base64url"),
+    }),
+  ).toString("base64url");
+  const signature = createHmac("sha256", secret)
+    .update(payload, "utf8")
+    .digest("base64url");
+  return `${payload}.${signature}`;
+}
+
+export function approvalUrl(
+  baseUrl: string,
+  cardId: string,
+  token: string,
+  action: "approve" | "reject",
+): string {
+  const url = new URL(baseUrl);
+  url.searchParams.set("cardId", cardId);
+  url.searchParams.set("token", token);
+  url.searchParams.set("action", action);
+  return url.toString();
+}
+
+export function validateApprovalConfiguration(
+  config: ApprovalCardConfiguration,
+): void {
+  let url: URL;
+  try {
+    url = new URL(config.baseUrl);
+  } catch (cause) {
+    throw new Error("APPROVAL_BASE_URL must be a valid absolute URL.", {
+      cause,
+    });
+  }
+  if (
+    url.protocol !== "https:" &&
+    !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))
+  ) {
+    throw new Error("APPROVAL_BASE_URL must use HTTPS outside localhost.");
+  }
+  if (Buffer.byteLength(config.hmacSecret, "utf8") < 32) {
+    throw new Error("APPROVAL_HMAC_SECRET must contain at least 32 bytes.");
+  }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(config.ownerEmail)) {
+    throw new Error("OWNER_EMAIL must be a valid email address.");
+  }
+}
+
+export function loadApprovalCardConfiguration(
+  environment: NodeJS.ProcessEnv = process.env,
+): ApprovalCardConfiguration {
+  const baseUrl = requiredValue(environment, "APPROVAL_BASE_URL");
+  const hmacSecret = requiredValue(environment, "APPROVAL_HMAC_SECRET");
+  const ownerEmail = requiredValue(environment, "OWNER_EMAIL");
+  const config = { baseUrl, hmacSecret, ownerEmail };
+  validateApprovalConfiguration(config);
+  return config;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function requiredValue(environment: NodeJS.ProcessEnv, name: string): string {
+  const value = environment[name];
+  if (value === undefined || value.trim() === "") {
+    throw new Error(`Set ${name} to enable trade-card approvals.`);
+  }
+  return value.trim();
+}

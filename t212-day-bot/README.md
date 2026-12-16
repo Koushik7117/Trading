@@ -91,10 +91,39 @@ The worker and web app access application data through the typed RPC wrappers
 in `packages/core`; application roles have no direct table privileges. To
 install the schema without the Supabase CLI or Docker, open your Supabase
 project's **SQL Editor**, paste and run
-`supabase/migrations/20261215213000_phase1_schema_rpc.sql` once. The SQL file
+`supabase/migrations/20261215213000_phase1_schema_rpc.sql` once, followed by
+`supabase/migrations/20261216100000_phase4_card_idempotency.sql`. The SQL file
 under `supabase/tests/` is a test, not a migration; do not run it as setup SQL.
 
 Set the owner email once through the worker RPC using the service-role key
 before enabling owner-only dashboard functions. Approval tokens are hashed
 inside Postgres and are never returned by an RPC. Keep the Supabase service-role
 key in the worker environment only.
+
+## Trade-card approvals (Phase 4)
+
+Copy `.env.example` to the repository-root `.env` and set values locally. The
+worker loads that file when it starts; Vite reads its `VITE_*` values from the
+same file. The worker needs
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OWNER_EMAIL`,
+`APPROVAL_BASE_URL`, a random `APPROVAL_HMAC_SECRET` of at least 32 bytes, and
+the five `SMTP_*` settings, including `SMTP_FROM` for the sender address.
+For Resend testing without a verified domain, use `onboarding@resend.dev` as
+the sender and send only to the email address associated with your Resend
+account. Your Gmail address can be the recipient, but not the sender unless
+you own and verify its domain. Keep the service-role key, HMAC secret, and SMTP
+password out of browser variables. Set the `VITE_SUPABASE_URL`,
+`VITE_SUPABASE_ANON_KEY`, `VITE_T212_ENV`, and `VITE_OWNER_EMAIL` variables for
+the web app; only the Supabase anon key belongs in the browser.
+
+Enable Supabase Auth email magic links and add the approval app's local and
+deployed URLs to the Auth redirect allow list. The approval email opens the
+same approval page for either action; the owner must sign in and then press an
+explicit decision button. The database stores only the approval-token hash,
+enforces single use and expiry, and checks the authenticated owner. Configure
+SMTP in Supabase Auth too if magic-link emails should be delivered through your
+own provider; the worker's `SMTP_*` settings deliver trade-card messages.
+
+Telegram is not yet enabled. Adding `telegram` to `notify.channels` deliberately
+fails worker startup with a clear error; do not add Telegram credentials until
+the notifier is implemented. No chat-based approval is supported.

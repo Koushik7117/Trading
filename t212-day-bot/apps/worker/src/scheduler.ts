@@ -15,6 +15,10 @@ export class CycleScheduler {
   constructor(
     readonly pipeline: Pick<CandidatePipeline, "runCycle">,
     readonly config: BotConfig,
+    readonly hooks: {
+      maintenance?: () => Promise<void>;
+      onCycle?: (result: PipelineResult) => Promise<void>;
+    } = {},
   ) {}
 
   start(): void {
@@ -25,14 +29,20 @@ export class CycleScheduler {
     this.#task = cron.schedule(
       "* * * * *",
       () => {
-        void this.tick().catch((error: unknown) => {
-          logger.error({ err: error }, "Scheduled candidate scan failed");
+        void this.#runMinute().catch((error: unknown) => {
+          logger.error(
+            { error: error instanceof Error ? error.message : String(error) },
+            "Scheduled worker task failed",
+          );
         });
       },
       { timezone: this.config.scan.tradingWindow.timeZone },
     );
-    void this.tick().catch((error: unknown) => {
-      logger.error({ err: error }, "Initial candidate scan failed");
+    void this.#runMinute().catch((error: unknown) => {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        "Initial worker task failed",
+      );
     });
     logger.info(
       {
@@ -69,6 +79,14 @@ export class CycleScheduler {
       return await this.pipeline.runCycle(nowNewYork);
     } finally {
       this.#running = false;
+    }
+  }
+
+  async #runMinute(date = new Date()): Promise<void> {
+    await this.hooks.maintenance?.();
+    const result = await this.tick(date);
+    if (result !== null) {
+      await this.hooks.onCycle?.(result);
     }
   }
 }

@@ -8,6 +8,7 @@
     "dev": "node ../../node_modules/vite/bin/vite.js"
   },
   "dependencies": {
+    "@t212/core": "^0.1.0",
     "@vitejs/plugin-react": "^4.4.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

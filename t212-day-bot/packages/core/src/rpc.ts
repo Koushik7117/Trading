@@ -24,10 +24,20 @@ type RpcResponse<T> = PromiseLike<{
   error: { code: string; message: string } | null;
 }>;
 
+export class SupabaseRpcError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(`Supabase RPC failed (${code}): ${message}`);
+    this.name = "SupabaseRpcError";
+  }
+}
+
 async function unwrapRpc<T>(response: RpcResponse<T>): Promise<T> {
   const { data, error } = await response;
   if (error) {
-    throw new Error(`Supabase RPC failed (${error.code}): ${error.message}`);
+    throw new SupabaseRpcError(error.code, error.message);
   }
   if (data === null) {
     throw new Error("Supabase RPC returned no data");

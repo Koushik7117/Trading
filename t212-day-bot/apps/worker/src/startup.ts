@@ -13,6 +13,11 @@ export function validateStartup(
   configPath?: string,
 ): StartupState {
   const config = loadBotConfig(configPath);
+  if (config.notify.channels.includes("telegram")) {
+    throw new Error(
+      "Telegram notifications are not enabled. Remove 'telegram' from notify.channels until Telegram is configured.",
+    );
+  }
   const tradingEnvironment = getTradingEnvironment(environment);
   logger.info(
     { environment: tradingEnvironment },
