@@ -1,8 +1,10 @@
 import type { T212Order, T212Position } from "@t212/t212";
-import { describe, expect, it } from "vitest";
+import { loadBotConfig } from "@t212/core";
+import { describe, expect, it, vi } from "vitest";
 import {
   assessDailyRisk,
   calculateCommittedRiskGbp,
+  RiskMonitor,
 } from "./risk-monitor.js";
 
 const position: T212Position = {
@@ -40,9 +42,9 @@ const protectiveStop: T212Order = {
 
 describe("daily committed risk", () => {
   it("counts stop risk for covered shares and full notional for uncovered shares", () => {
-    expect(
-      calculateCommittedRiskGbp([position], [protectiveStop], 1.25),
-    ).toBe(512);
+    expect(calculateCommittedRiskGbp([position], [protectiveStop], 1.25)).toBe(
+      512,
+    );
   });
 
   it("applies soft and hard limits to P&L after committed stop risk", () => {
@@ -57,11 +59,7 @@ describe("daily committed risk", () => {
 
   it("fails closed for short positions and unsupported currency", () => {
     expect(() =>
-      calculateCommittedRiskGbp(
-        [{ ...position, quantity: -1 }],
-        [],
-        1.25,
-      ),
+      calculateCommittedRiskGbp([{ ...position, quantity: -1 }], [], 1.25),
     ).toThrow(/Short position/);
 
     expect(() =>
@@ -76,5 +74,114 @@ describe("daily committed risk", () => {
         1.25,
       ),
     ).toThrow(/Cannot convert risk value/);
+  });
+});
+
+describe("dashboard position snapshots", () => {
+  it("persists current broker positions for the authenticated dashboard", async () => {
+    const now = new Date("2026-12-16T18:00:00.000Z");
+    const snapshotPosition = {
+      ...position,
+      quantity: 1,
+      quantityAvailableForTrading: 1,
+    };
+    const snapshotStop = { ...protectiveStop, quantity: -1 };
+    const syncDashboardPositions = vi.fn(async () => true);
+    const state = {
+      trade_date: "2026-12-16",
+      environment: "demo",
+      starting_equity_gbp: 1_000,
+      realised_pnl_gbp: 0,
+      unrealised_pnl_gbp: 0,
+      daily_pnl_gbp: 0,
+      committed_risk_gbp: 0,
+      halted: false,
+      updated_at: now.toISOString(),
+    };
+    const rpc = {
+      getDayState: async () => [state],
+      getExecutionCards: async () => [],
+      getExecutionIntents: async () => [],
+      getOrders: async () => [],
+      haltDay: async () => true,
+      initializeDayState: async () => [state],
+      logEvent: async () => "audit-id",
+      syncDashboardPositions,
+      updateDailyRisk: async () => [state],
+    };
+    const broker = {
+      cancelOrder: async () => undefined,
+      getAccountSummary: async () => ({
+        cash: {
+          availableToTrade: 1_000,
+          inPies: 0,
+          reservedForOrders: 0,
+        },
+        currency: "GBP",
+        id: 1,
+        investments: {
+          currentValue: 1_000,
+          realizedProfitLoss: 0,
+          totalCost: 1_000,
+          unrealizedProfitLoss: 0,
+        },
+        totalValue: 1_000,
+      }),
+      getPendingOrders: async () => [snapshotStop],
+      getPositions: async () => [snapshotPosition],
+    };
+    const pack = {
+      marketClock: async (nowNewYork: string) => ({
+        now_new_york: nowNewYork,
+        date: nowNewYork.slice(0, 10),
+        calendar_known: true,
+        open: true,
+        reason: "market open",
+        closes: "16:00",
+      }),
+      quote: async (symbols: readonly string[]) => ({
+        quotes: Object.fromEntries(
+          symbols.map((symbol) => [
+            symbol,
+            {
+              symbol,
+              price: symbol === "GBPUSD=X" ? 1.25 : 100,
+              time: now.toISOString(),
+              source: "test",
+            },
+          ]),
+        ),
+        errors: [],
+      }),
+    };
+    const cards = {
+      createExitCard: async () => null,
+      notifyAlert: async () => undefined,
+    };
+    const monitor = new RiskMonitor(
+      rpc,
+      broker,
+      pack,
+      cards,
+      loadBotConfig(),
+      "demo",
+    );
+
+    await monitor.tick(now);
+
+    expect(syncDashboardPositions).toHaveBeenCalledWith(
+      "demo",
+      expect.arrayContaining([
+        expect.objectContaining({
+          ticker: "AAPL",
+          instrument_ticker: "AAPL_US_EQ",
+          quantity: 1,
+          quantity_available: 1,
+          current_price: 100,
+          average_price: 100,
+          currency: "USD",
+        }),
+      ]),
+    );
   });
 });

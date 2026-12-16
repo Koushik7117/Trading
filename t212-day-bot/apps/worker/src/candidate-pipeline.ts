@@ -546,6 +546,18 @@ export class CandidatePipeline {
               environment: this.options.environment,
               dataSource: inputs.offline ? "offline-fixture" : "live-yahoo",
             });
+            if (
+              this.options.environment === "live" &&
+              candidate.quantity > this.options.config.risk.maxSharesPerTrade
+            ) {
+              result.skipped.push({
+                ticker,
+                setup: configuredSetup,
+                stage: "go-live-share-cap",
+                reason: `Live first-week share cap is ${this.options.config.risk.maxSharesPerTrade} shares per trade.`,
+              });
+              continue;
+            }
             result.candidates.push(candidate);
             duplicates.keys.push({
               date: result.date,
@@ -858,8 +870,7 @@ export class CandidatePipeline {
       const currentPnlGbp =
         inputs.currentPnlGbp ??
         inputs.dayState.realised_pnl_gbp + inputs.dayState.unrealised_pnl_gbp;
-      const lossGbp =
-        currentPnlGbp - inputs.dayState.committed_risk_gbp;
+      const lossGbp = currentPnlGbp - inputs.dayState.committed_risk_gbp;
       const softLossGbp =
         (this.options.config.risk.dailyLossLimitGbp *
           this.options.config.risk.softLimitPct) /

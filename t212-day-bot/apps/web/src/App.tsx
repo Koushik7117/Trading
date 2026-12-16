@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-  createBrowserRpcApi,
-  type TradeCardRow,
-} from "@t212/core/browser";
+import { useEffect, useState } from "react";
+import type { TradeCardRow } from "@t212/core/browser";
+import Dashboard from "./Dashboard.js";
+import { browserApi } from "./supabase.js";
 
 type PageState =
   | { kind: "loading" }
@@ -17,19 +16,24 @@ type PageState =
 
 const cardId = new URLSearchParams(window.location.search).get("cardId");
 const token = new URLSearchParams(window.location.search).get("token");
-const requestedAction = new URLSearchParams(window.location.search).get("action");
+const requestedAction = new URLSearchParams(window.location.search).get(
+  "action",
+);
 const environment = import.meta.env.VITE_T212_ENV === "live" ? "live" : "demo";
 const ownerEmail = import.meta.env.VITE_OWNER_EMAIL ?? "";
 
 export default function App() {
+  const search = new URLSearchParams(window.location.search);
+  if (search.has("cardId") || search.has("token") || search.has("action")) {
+    return <ApprovalApp />;
+  }
+  return <Dashboard />;
+}
+
+function ApprovalApp() {
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? "";
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
-  const api = useMemo(() => {
-    if (!supabaseUrl || !supabaseAnonKey) {
-      return null;
-    }
-    return createBrowserRpcApi(supabaseUrl, supabaseAnonKey);
-  }, [supabaseUrl, supabaseAnonKey]);
+  const api = browserApi;
   const [page, setPage] = useState<PageState>({ kind: "loading" });
   const [email, setEmail] = useState(ownerEmail);
   const [submitting, setSubmitting] = useState(false);
@@ -96,7 +100,10 @@ export default function App() {
           });
           return;
         }
-        if (card.expires_at === null || Date.parse(card.expires_at) <= Date.now()) {
+        if (
+          card.expires_at === null ||
+          Date.parse(card.expires_at) <= Date.now()
+        ) {
           setPage({
             kind: "expired",
             message: "This approval link has expired.",
@@ -148,7 +155,8 @@ export default function App() {
     if (email.trim().toLowerCase() !== ownerEmail.toLowerCase()) {
       setPage({
         kind: "signed-out",
-        message: "Only the configured owner email can sign in to approve cards.",
+        message:
+          "Only the configured owner email can sign in to approve cards.",
       });
       return;
     }
@@ -199,8 +207,8 @@ export default function App() {
       <p className="eyebrow">TRADING 212 · HUMAN-IN-THE-LOOP</p>
       <h1>Trade approval</h1>
       <p className="intro">
-        Review the proposed trade carefully. Nothing is placed by approving this
- card in Phase 4.
+        Review the proposed trade carefully. Approval authorizes the worker to
+        re-check the order and attempt execution; it does not guarantee a fill.
       </p>
 
       {page.kind === "loading" || page.kind === "loading-card" ? (
@@ -283,7 +291,9 @@ function TradeCard({
 }) {
   const headlines = Array.isArray(card.headlines)
     ? card.headlines.filter(
-        (headline): headline is { title: string; source?: string; url?: string } =>
+        (
+          headline,
+        ): headline is { title: string; source?: string; url?: string } =>
           typeof headline === "object" &&
           headline !== null &&
           !Array.isArray(headline) &&
@@ -312,7 +322,9 @@ function TradeCard({
           <dt>Entry type</dt>
           <dd>
             {card.entry_type}
-            {card.limit_price === null ? "" : ` · ${formatUsd(card.limit_price)}`}
+            {card.limit_price === null
+              ? ""
+              : ` · ${formatUsd(card.limit_price)}`}
           </dd>
         </div>
         <div>
@@ -402,7 +414,10 @@ function classifyRpcError(cause: unknown): PageState {
   const message =
     cause instanceof Error ? cause.message : "The approval request failed.";
   if (/already been used|not awaiting a decision/i.test(message)) {
-    return { kind: "expired", message: "This approval link has already been used." };
+    return {
+      kind: "expired",
+      message: "This approval link has already been used.",
+    };
   }
   if (/expired|no longer awaiting approval/i.test(message)) {
     return { kind: "expired", message: "This approval link has expired." };

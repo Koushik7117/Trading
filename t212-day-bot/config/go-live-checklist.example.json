@@ -1,0 +1,7 @@
+{
+  "demoRunStartedAt": "replace-with-ISO-8601-start-time",
+  "demoRunCompletedAt": "replace-with-ISO-8601-completion-time",
+  "liveTradingStartedAt": null,
+  "apiKeyRestrictedToMyIp": false,
+  "liveSwitchDeliberatelyEnabled": false
+}

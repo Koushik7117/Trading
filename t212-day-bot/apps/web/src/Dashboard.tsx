@@ -1,0 +1,942 @@
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import {
+  type AuditLogRow,
+  type DayStateRow,
+  type OrderRow,
+  type PositionSnapshotRow,
+  type TradeCardRow,
+  type WatchlistRow,
+} from "@t212/core/browser";
+import botConfig from "../../../config/bot.config.json";
+import { browserApi } from "./supabase.js";
+
+type DashboardPage = "approvals" | "today" | "watchlist" | "config" | "audit";
+type AuthState =
+  | { kind: "checking" }
+  | { kind: "signed-out"; message: string | null }
+  | { kind: "wrong-owner" }
+  | { kind: "owner" }
+  | { kind: "configuration-error"; message: string };
+
+interface DashboardData {
+  killSwitch: boolean;
+  cards: TradeCardRow[];
+  positions: PositionSnapshotRow[];
+  orders: OrderRow[];
+  dayState: DayStateRow | null;
+  watchlist: WatchlistRow[];
+  audit: AuditLogRow[];
+}
+
+const environment = import.meta.env.VITE_T212_ENV === "live" ? "live" : "demo";
+const ownerEmail = import.meta.env.VITE_OWNER_EMAIL ?? "";
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? "";
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
+const pageNames: { id: DashboardPage; label: string }[] = [
+  { id: "approvals", label: "Approvals" },
+  { id: "today", label: "Today" },
+  { id: "watchlist", label: "Watchlist" },
+  { id: "config", label: "Config" },
+  { id: "audit", label: "Audit log" },
+];
+
+export default function Dashboard() {
+  const api = browserApi;
+  const [auth, setAuth] = useState<AuthState>({ kind: "checking" });
+  const [email, setEmail] = useState(ownerEmail);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [page, setPage] = useState<DashboardPage>(readPageFromHash);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    if (!supabaseUrl || !supabaseAnonKey || !ownerEmail) {
+      setAuth({
+        kind: "configuration-error",
+        message:
+          "Set VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, and VITE_OWNER_EMAIL to use the dashboard.",
+      });
+      return;
+    }
+    if (api === null) {
+      return;
+    }
+    let active = true;
+    const updateAuth = (
+      session: {
+        user: { email?: string | null };
+      } | null,
+    ): void => {
+      if (!active) {
+        return;
+      }
+      if (!session) {
+        setAuth({ kind: "signed-out", message: null });
+        return;
+      }
+      setAuth(
+        session.user.email?.toLowerCase() === ownerEmail.toLowerCase()
+          ? { kind: "owner" }
+          : { kind: "wrong-owner" },
+      );
+    };
+
+    void api.auth.getSession().then(({ data: sessionData, error }) => {
+      if (!active) {
+        return;
+      }
+      if (error) {
+        setAuth({ kind: "signed-out", message: error.message });
+        return;
+      }
+      updateAuth(sessionData.session);
+    });
+    const { data: authData } = api.auth.onAuthStateChange((_event, session) => {
+      updateAuth(session);
+    });
+    return () => {
+      active = false;
+      authData.subscription.unsubscribe();
+    };
+  }, [api]);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    if (api === null || auth.kind !== "owner") {
+      return;
+    }
+    setRefreshing(true);
+    try {
+      const [
+        killSwitch,
+        cards,
+        positions,
+        orders,
+        dayStates,
+        watchlist,
+        audit,
+      ] = await Promise.all([
+        api.getKillSwitch(),
+        api.getDashboardCards(environment),
+        api.getDashboardPositions(environment),
+        api.getOrders(null, 500, environment),
+        api.getDayState(getNewYorkDate(), environment),
+        api.getWatchlist(),
+        api.getAuditLog(500, null, environment),
+      ]);
+      setData({
+        killSwitch,
+        cards,
+        positions,
+        orders,
+        dayState: dayStates[0] ?? null,
+        watchlist,
+        audit,
+      });
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [api, auth.kind]);
+
+  useEffect(() => {
+    if (auth.kind !== "owner") {
+      return;
+    }
+    void refresh();
+    const refreshInterval = window.setInterval(() => void refresh(), 30_000);
+    const clockInterval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => {
+      window.clearInterval(refreshInterval);
+      window.clearInterval(clockInterval);
+    };
+  }, [auth.kind, refresh]);
+
+  useEffect(() => {
+    const changePage = (): void => setPage(readPageFromHash());
+    window.addEventListener("hashchange", changePage);
+    return () => window.removeEventListener("hashchange", changePage);
+  }, []);
+
+  const signIn = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (api === null) {
+      return;
+    }
+    if (email.trim().toLowerCase() !== ownerEmail.toLowerCase()) {
+      setAuth({
+        kind: "signed-out",
+        message: "Only the configured owner email can sign in.",
+      });
+      return;
+    }
+    setAuthSubmitting(true);
+    const { error } = await api.auth.signInWithOtp({
+      email: ownerEmail,
+      options: { emailRedirectTo: window.location.origin },
+    });
+    setAuthSubmitting(false);
+    setAuth(
+      error
+        ? { kind: "signed-out", message: error.message }
+        : {
+            kind: "signed-out",
+            message: `A sign-in link has been sent to ${ownerEmail}. Return here after signing in.`,
+          },
+    );
+  };
+
+  const signOut = async (): Promise<void> => {
+    if (api !== null) {
+      const { error } = await api.auth.signOut();
+      if (error) {
+        setLoadError(error.message);
+      }
+    }
+  };
+
+  if (auth.kind === "checking") {
+    return (
+      <main className="dashboard-auth">
+        <EnvironmentBanner />
+        <p role="status">Checking your owner sign-in…</p>
+      </main>
+    );
+  }
+  if (auth.kind === "configuration-error") {
+    return (
+      <main className="dashboard-auth">
+        <EnvironmentBanner />
+        <Notice title="Dashboard setup required" message={auth.message} />
+      </main>
+    );
+  }
+  if (auth.kind === "wrong-owner") {
+    return (
+      <main className="dashboard-auth">
+        <EnvironmentBanner />
+        <Notice
+          title="Wrong account"
+          message={`Sign in with the configured owner account (${ownerEmail}).`}
+        />
+        <button className="secondary-button" onClick={() => void signOut()}>
+          Sign out
+        </button>
+      </main>
+    );
+  }
+  if (auth.kind === "signed-out") {
+    return (
+      <main className="dashboard-auth">
+        <EnvironmentBanner />
+        <p className="eyebrow">TRADING 212 · HUMAN-IN-THE-LOOP</p>
+        <h1>Owner dashboard</h1>
+        <section className="panel">
+          <h2>Sign in as the owner</h2>
+          <p>
+            Dashboard data and controls are available only to the configured
+            owner account.
+          </p>
+          <form onSubmit={(event) => void signIn(event)}>
+            <label htmlFor="dashboard-owner-email">Owner email</label>
+            <input
+              autoComplete="email"
+              id="dashboard-owner-email"
+              onChange={(event) => setEmail(event.target.value)}
+              type="email"
+              value={email}
+            />
+            <button disabled={authSubmitting} type="submit">
+              {authSubmitting ? "Sending…" : "Send sign-in link"}
+            </button>
+          </form>
+          {auth.message ? <p role="status">{auth.message}</p> : null}
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="dashboard-shell">
+      <EnvironmentBanner />
+      <header className="dashboard-header">
+        <div>
+          <p className="eyebrow">TRADING 212 · HUMAN-IN-THE-LOOP</p>
+          <h1>Day bot dashboard</h1>
+          <p className="intro">
+            Delayed public data and arithmetic only — this is not financial
+            advice. Most day traders lose money.
+          </p>
+        </div>
+        <div className="header-controls">
+          <span
+            className={data?.killSwitch ? "switch-state on" : "switch-state"}
+          >
+            Kill switch: {data?.killSwitch ? "ON" : "OFF"}
+          </span>
+          <button
+            className={data?.killSwitch ? "secondary-button" : "danger-button"}
+            disabled={data === null || refreshing}
+            onClick={() => void changeKillSwitch()}
+            type="button"
+          >
+            {data?.killSwitch ? "Disable kill switch" : "Enable kill switch"}
+          </button>
+          <button className="secondary-button" onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
+      </header>
+
+      <nav aria-label="Dashboard pages" className="dashboard-nav">
+        {pageNames.map((item) => (
+          <a
+            aria-current={page === item.id ? "page" : undefined}
+            className={page === item.id ? "active" : ""}
+            href={`#${item.id}`}
+            key={item.id}
+          >
+            {item.label}
+          </a>
+        ))}
+      </nav>
+      {loadError && data ? (
+        <Notice title="Dashboard data unavailable" message={loadError} />
+      ) : null}
+      {!data ? (
+        <section className="panel">
+          {loadError ? (
+            <>
+              <p role="alert">Dashboard data could not be loaded.</p>
+              <button
+                className="secondary-button"
+                onClick={() => void refresh()}
+                type="button"
+              >
+                Retry
+              </button>
+            </>
+          ) : (
+            <p role="status">Loading dashboard data…</p>
+          )}
+        </section>
+      ) : (
+        <>
+          {page === "approvals" ? (
+            <ApprovalsPage cards={data.cards} now={now} />
+          ) : null}
+          {page === "today" ? (
+            <TodayPage data={data} now={now} onRefresh={refresh} />
+          ) : null}
+          {page === "watchlist" ? (
+            <WatchlistPage
+              api={api}
+              data={data}
+              environment={environment}
+              onUpdated={refresh}
+            />
+          ) : null}
+          {page === "config" ? <ConfigPage /> : null}
+          {page === "audit" ? <AuditPage rows={data.audit} /> : null}
+        </>
+      )}
+      <footer className="disclaimer">
+        Prices come from delayed public data. This software is not financial
+        advice, does not guarantee execution prices, and most day traders lose
+        money.
+      </footer>
+    </main>
+  );
+
+  async function changeKillSwitch(): Promise<void> {
+    if (api === null || data === null) {
+      return;
+    }
+    const enabled = !data.killSwitch;
+    const action = enabled ? "ENABLE" : "DISABLE";
+    if (
+      !window.confirm(
+        `${action} the kill switch for the bot? ${enabled ? "Scanning, notifications, and new execution will stop." : "The worker may resume normal activity."}`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.setKillSwitch(enabled, environment);
+      await refresh();
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    }
+  }
+}
+
+function EnvironmentBanner() {
+  return (
+    <header className={`environment-banner ${environment}`}>
+      {environment.toUpperCase()} ACCOUNT
+    </header>
+  );
+}
+
+function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
+  const activeCards = cards.filter((card) =>
+    ["notified", "approved", "executing", "entry_filled", "protected"].includes(
+      card.status,
+    ),
+  );
+  return (
+    <section className="page-content">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">REVIEW QUEUE</p>
+          <h2>Approvals</h2>
+        </div>
+        <span className="status-pill">{activeCards.length} active</span>
+      </div>
+      <p className="intro">
+        Decisions remain in the signed approval email link. No approval token is
+        exposed in this dashboard.
+      </p>
+      {activeCards.length === 0 ? (
+        <EmptyState message="There are no active trade cards." />
+      ) : (
+        <div className="card-grid">
+          {activeCards.map((card) => {
+            const expiresAt = card.expires_at
+              ? Date.parse(card.expires_at)
+              : Number.NaN;
+            const countdown =
+              Number.isFinite(expiresAt) &&
+              ["notified", "approved"].includes(card.status)
+                ? formatCountdown(
+                    Math.max(0, Math.ceil((expiresAt - now) / 1000)),
+                  )
+                : "—";
+            return (
+              <article className="panel" key={card.id}>
+                <div className="card-heading">
+                  <div>
+                    <p className="eyebrow">{card.setup_name}</p>
+                    <h3>
+                      {card.side.toUpperCase()} {card.quantity} {card.ticker}
+                    </h3>
+                  </div>
+                  <span className="status-pill">
+                    {card.status.replaceAll("_", " ")}
+                  </span>
+                </div>
+                <dl className="compact-details">
+                  <div>
+                    <dt>Reference</dt>
+                    <dd>{formatUsd(card.reference_price)}</dd>
+                  </div>
+                  <div>
+                    <dt>Maximum loss</dt>
+                    <dd>£{card.max_loss_gbp.toFixed(2)}</dd>
+                  </div>
+                  <div>
+                    <dt>Expires in</dt>
+                    <dd>{countdown}</dd>
+                  </div>
+                </dl>
+                {card.status === "notified" ? (
+                  <p className="muted">Use the approval link in the email.</p>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function TodayPage({
+  data,
+  now,
+  onRefresh,
+}: {
+  data: DashboardData;
+  now: number;
+  onRefresh: () => Promise<void>;
+}) {
+  const state = data.dayState;
+  const dailyLimit = botConfig.risk.dailyLossLimitGbp;
+  const lossUsed = state ? Math.max(0, -state.daily_pnl_gbp) : 0;
+  const limitPct = Math.min(100, (lossUsed / dailyLimit) * 100);
+  const latestScan = data.audit.find((row) =>
+    ["scan.completed", "scan.gated"].includes(row.event_type),
+  );
+  const skipped = data.audit.filter((row) =>
+    [
+      "candidate.skipped",
+      "candidate.card_failed",
+      "candidate.duplicate",
+      "scan.gated",
+    ].includes(row.event_type),
+  );
+  const cardsById = new Map(data.cards.map((card) => [card.id, card]));
+
+  return (
+    <section className="page-content">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">{formatLondonTime(now)}</p>
+          <h2>Today</h2>
+        </div>
+        <button className="secondary-button" onClick={() => void onRefresh()}>
+          Refresh
+        </button>
+      </div>
+      <div className="metric-grid">
+        <Metric
+          label="Daily P&L"
+          value={state ? formatGbp(state.daily_pnl_gbp) : "No baseline"}
+          detail={
+            state
+              ? `Start equity £${state.starting_equity_gbp.toFixed(2)}`
+              : "The worker has not initialized today's baseline."
+          }
+        />
+        <Metric
+          label="Loss limit used"
+          value={state ? `${limitPct.toFixed(0)}%` : "—"}
+          detail={`£${lossUsed.toFixed(2)} of £${dailyLimit.toFixed(2)}`}
+          progress={limitPct}
+        />
+        <Metric
+          label="Committed risk"
+          value={state ? `£${state.committed_risk_gbp.toFixed(2)}` : "—"}
+          detail={state?.halted ? "Trading day halted" : "Daily state active"}
+          warning={state?.halted ?? false}
+        />
+        <Metric
+          label="Latest scan"
+          value={latestScan ? latestScan.event_type.replace("scan.", "") : "—"}
+          detail={
+            latestScan
+              ? `Updated ${formatLondonTime(Date.parse(latestScan.occurred_at))}`
+              : "No scan has been recorded."
+          }
+        />
+      </div>
+
+      <section className="panel">
+        <div className="section-heading">
+          <h3>Open positions</h3>
+          <span className="muted">
+            {data.positions.length} · broker snapshot refreshed by worker
+          </span>
+        </div>
+        {data.positions.length === 0 ? (
+          <EmptyState message="No open positions in the latest broker snapshot." />
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ticker</th>
+                  <th>Shares</th>
+                  <th>Available</th>
+                  <th>Current price</th>
+                  <th>Unrealized P&L</th>
+                  <th>Snapshot</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.positions.map((position) => (
+                  <tr key={position.instrument_ticker}>
+                    <td>{displayTicker(position.ticker)}</td>
+                    <td>{formatQuantity(position.quantity)}</td>
+                    <td>{formatQuantity(position.quantity_available)}</td>
+                    <td>
+                      {formatMoney(position.current_price, position.currency)}
+                    </td>
+                    <td>
+                      {formatMoney(position.unrealized_pnl, position.currency)}
+                    </td>
+                    <td>{formatLondonTime(Date.parse(position.as_of))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="section-heading">
+          <h3>Recent orders</h3>
+          <span className="muted">{data.orders.length} loaded</span>
+        </div>
+        {data.orders.length === 0 ? (
+          <EmptyState message="No broker orders have been recorded." />
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Side</th>
+                  <th>Quantity</th>
+                  <th>Status</th>
+                  <th>Fill price</th>
+                  <th>Recorded</th>
+                  <th>Card</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.orders.slice(0, 100).map((order) => {
+                  const card = cardsById.get(order.card_id);
+                  return (
+                    <tr key={order.id}>
+                      <td>{order.order_type}</td>
+                      <td>{order.side}</td>
+                      <td>{formatQuantity(order.quantity)}</td>
+                      <td>{order.status}</td>
+                      <td>
+                        {order.fill_price === null
+                          ? "—"
+                          : formatUsd(order.fill_price)}
+                      </td>
+                      <td>{formatLondonTime(Date.parse(order.created_at))}</td>
+                      <td>{card?.ticker ?? order.card_id.slice(0, 8)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="section-heading">
+          <h3>Skipped and blocked candidates</h3>
+          <span className="muted">{skipped.length} recent events</span>
+        </div>
+        {skipped.length === 0 ? (
+          <EmptyState message="No skipped or blocked candidates in the recent audit window." />
+        ) : (
+          <ul className="event-list">
+            {skipped.slice(0, 30).map((event) => (
+              <li key={event.id}>
+                <time>{formatLondonTime(Date.parse(event.occurred_at))}</time>
+                <strong>{event.event_type}</strong>
+                <span>{formatAuditDetails(event.details)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function WatchlistPage({
+  api,
+  data,
+  environment: activeEnvironment,
+  onUpdated,
+}: {
+  api: typeof browserApi;
+  data: DashboardData;
+  environment: "demo" | "live";
+  onUpdated: () => Promise<void>;
+}) {
+  const [ticker, setTicker] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    const normalized = ticker.trim().toUpperCase();
+    if (api === null) {
+      setError("Supabase is not configured.");
+      return;
+    }
+    if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(normalized)) {
+      setError("Enter a valid US stock ticker, such as AAPL.");
+      return;
+    }
+    setBusy(normalized);
+    setError(null);
+    try {
+      if (!(await api.isSupportedTicker(normalized, activeEnvironment))) {
+        throw new Error(
+          "That symbol is not in the current Trading 212 US-equity list. Start the worker to sync instruments, then try again.",
+        );
+      }
+      await api.setWatchlistTicker(normalized, true, activeEnvironment);
+      setTicker("");
+      await onUpdated();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggle = async (item: WatchlistRow): Promise<void> => {
+    if (api === null) {
+      return;
+    }
+    setBusy(item.ticker);
+    setError(null);
+    try {
+      await api.setWatchlistTicker(
+        item.ticker,
+        !item.enabled,
+        activeEnvironment,
+      );
+      await onUpdated();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="page-content">
+      <p className="eyebrow">
+        US EQUITIES ONLY · {activeEnvironment.toUpperCase()}
+      </p>
+      <h2>Watchlist</h2>
+      <p className="intro">
+        Additions are checked against the selected environment&apos;s
+        worker-synced Trading 212 instrument list. Disabled symbols remain saved
+        but are not scanned.
+      </p>
+      {error ? (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <section className="panel">
+        <form className="inline-form" onSubmit={(event) => void submit(event)}>
+          <label htmlFor="watchlist-ticker">Add US ticker</label>
+          <input
+            autoCapitalize="characters"
+            autoComplete="off"
+            id="watchlist-ticker"
+            maxLength={10}
+            onChange={(event) => setTicker(event.target.value.toUpperCase())}
+            placeholder="AAPL"
+            value={ticker}
+          />
+          <button disabled={busy !== null} type="submit">
+            {busy === ticker.trim().toUpperCase() ? "Adding…" : "Add ticker"}
+          </button>
+        </form>
+        <p className="muted">
+          The worker must be running to validate additions against the current
+          US-equity list.
+        </p>
+      </section>
+      <section className="panel">
+        <h3>Current symbols</h3>
+        {data.watchlist.length === 0 ? (
+          <EmptyState message="The watchlist is empty." />
+        ) : (
+          <ul className="watchlist">
+            {data.watchlist.map((item) => (
+              <li key={item.ticker}>
+                <span>
+                  <strong>{item.ticker}</strong>
+                  <small>{item.enabled ? "Enabled" : "Disabled"}</small>
+                </span>
+                <button
+                  className={item.enabled ? "secondary-button" : ""}
+                  disabled={busy !== null}
+                  onClick={() => void toggle(item)}
+                  type="button"
+                >
+                  {busy === item.ticker
+                    ? "Saving…"
+                    : item.enabled
+                      ? "Remove"
+                      : "Enable"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function ConfigPage() {
+  return (
+    <section className="page-content">
+      <p className="eyebrow">READ ONLY</p>
+      <h2>Active configuration</h2>
+      <p className="intro">
+        This is the validated bot configuration packaged with this web build.
+        Rebuild or redeploy the web app after changing the local config file.
+      </p>
+      <section aria-label="Bot configuration" className="panel">
+        <pre className="config-json">{JSON.stringify(botConfig, null, 2)}</pre>
+      </section>
+    </section>
+  );
+}
+
+function AuditPage({ rows }: { rows: AuditLogRow[] }) {
+  return (
+    <section className="page-content">
+      <p className="eyebrow">ENVIRONMENT: {environment.toUpperCase()}</p>
+      <h2>Audit log</h2>
+      <p className="intro">
+        Recent scans, skipped candidates, decisions, orders, fills, and safety
+        events. Times are displayed in Europe/London.
+      </p>
+      {rows.length === 0 ? (
+        <EmptyState message="No audit events have been recorded." />
+      ) : (
+        <div className="audit-list">
+          {rows.map((row) => (
+            <article className="panel audit-entry" key={row.id}>
+              <div className="section-heading">
+                <strong>{row.event_type}</strong>
+                <time>{formatLondonTime(Date.parse(row.occurred_at))}</time>
+              </div>
+              <p>{formatAuditDetails(row.details)}</p>
+              {row.card_id ? <small>Card {row.card_id}</small> : null}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Metric({
+  label,
+  value,
+  detail,
+  progress,
+  warning = false,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  progress?: number;
+  warning?: boolean;
+}) {
+  return (
+    <article className={`metric panel ${warning ? "warning" : ""}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+      {progress !== undefined ? (
+        <div
+          aria-label={`Loss limit ${progress.toFixed(0)} percent used`}
+          className="progress-track"
+          role="img"
+        >
+          <span style={{ width: `${progress}%` }} />
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+function EmptyState({ message }: { message: string }) {
+  return <p className="empty-state">{message}</p>;
+}
+
+function Notice({ title, message }: { title: string; message: string }) {
+  return (
+    <section className="panel" role="status">
+      <h2>{title}</h2>
+      <p>{message}</p>
+    </section>
+  );
+}
+
+function readPageFromHash(): DashboardPage {
+  const page = window.location.hash.slice(1);
+  return pageNames.some((item) => item.id === page)
+    ? (page as DashboardPage)
+    : "today";
+}
+
+function getNewYorkDate(): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: "America/New_York",
+    year: "numeric",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(
+    parts.map(({ type, value }) => [type, value]),
+  );
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function formatLondonTime(value: number): string {
+  if (!Number.isFinite(value)) {
+    return "—";
+  }
+  return new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Europe/London",
+  }).format(value);
+}
+
+function formatCountdown(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+function formatUsd(value: number): string {
+  return `$${value.toFixed(2)}`;
+}
+
+function formatGbp(value: number): string {
+  return `${value < 0 ? "−" : ""}£${Math.abs(value).toFixed(2)}`;
+}
+
+function formatMoney(value: number, currency: string): string {
+  return new Intl.NumberFormat("en-GB", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatQuantity(value: number): string {
+  return new Intl.NumberFormat("en-GB", { maximumFractionDigits: 4 }).format(
+    value,
+  );
+}
+
+function displayTicker(ticker: string): string {
+  return ticker.endsWith("_US_EQ") ? ticker.slice(0, -"_US_EQ".length) : ticker;
+}
+
+function formatAuditDetails(details: AuditLogRow["details"]): string {
+  if (
+    typeof details !== "object" ||
+    details === null ||
+    Array.isArray(details)
+  ) {
+    return String(details);
+  }
+  const values = Object.entries(details)
+    .filter(([, value]) => value !== null && typeof value !== "object")
+    .map(([key, value]) => `${key.replaceAll("_", " ")}: ${String(value)}`);
+  return values.length ? values.join(" · ") : JSON.stringify(details);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "The request failed.";
+}

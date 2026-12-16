@@ -39,6 +39,7 @@ export const botConfigSchema = z
         maxLossPerTradeGbp: z.number().positive(),
         maxTradesPerDay: z.number().int().positive(),
         maxPositionGbp: z.number().positive(),
+        maxSharesPerTrade: z.number().int().positive(),
         minRewardRisk: z.number().positive(),
       })
       .strict(),

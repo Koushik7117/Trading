@@ -224,7 +224,8 @@ export class ExecutionService {
     let order: T212Order;
     try {
       const ticker = intent.ticker;
-      const quantity = intent.side === "sell" ? -intent.quantity : intent.quantity;
+      const quantity =
+        intent.side === "sell" ? -intent.quantity : intent.quantity;
       order =
         kind === "limit"
           ? await this.broker.placeLimitOrder({
@@ -278,6 +279,13 @@ export class ExecutionService {
     ) {
       return "The approved card contains invalid order values.";
     }
+    if (
+      this.environment === "live" &&
+      card.side === "buy" &&
+      card.quantity > this.config.risk.maxSharesPerTrade
+    ) {
+      return `The live first-week share cap is ${this.config.risk.maxSharesPerTrade} shares per trade.`;
+    }
 
     if (await this.rpc.getKillSwitch()) {
       return "The Supabase kill switch is enabled.";
@@ -297,12 +305,9 @@ export class ExecutionService {
         return "The trading day is halted.";
       }
       const softLoss =
-        (this.config.risk.dailyLossLimitGbp *
-          this.config.risk.softLimitPct) /
+        (this.config.risk.dailyLossLimitGbp * this.config.risk.softLimitPct) /
         100;
-      if (
-        dayState.daily_pnl_gbp - dayState.committed_risk_gbp <= -softLoss
-      ) {
+      if (dayState.daily_pnl_gbp - dayState.committed_risk_gbp <= -softLoss) {
         return "The daily soft-loss threshold has been reached.";
       }
       if (card.stop_price === null || card.stop_price <= 0) {
@@ -312,11 +317,11 @@ export class ExecutionService {
 
     const [existingOrders, existingIntents, brokerPending, activeCards] =
       await Promise.all([
-      this.rpc.getOrders(null, 500, this.environment),
-      this.rpc.getExecutionIntents(card.id),
-      this.broker.getPendingOrders(),
-      this.rpc.getExecutionCards(this.environment),
-    ]);
+        this.rpc.getOrders(null, 500, this.environment),
+        this.rpc.getExecutionIntents(card.id),
+        this.broker.getPendingOrders(),
+        this.rpc.getExecutionCards(this.environment),
+      ]);
     if (
       existingOrders.some((order) => order.card_id === card.id) ||
       existingIntents.length > 0
@@ -367,9 +372,10 @@ export class ExecutionService {
     if (quote === undefined || fxRate === undefined || fxRate <= 0) {
       return `A fresh price or GBP/USD rate is unavailable: ${quoteResult.errors.join("; ")}`;
     }
-    const quoteTime = quote.time === null || quote.time === undefined
-      ? Number.NaN
-      : Date.parse(quote.time);
+    const quoteTime =
+      quote.time === null || quote.time === undefined
+        ? Number.NaN
+        : Date.parse(quote.time);
     if (
       !Number.isFinite(quoteTime) ||
       now.getTime() - quoteTime > maximumQuoteAgeMs ||
@@ -469,8 +475,7 @@ export class ExecutionService {
         await this.rpc.getOrders(card.id, 100, this.environment)
       ).some(
         (row) =>
-          row.broker_order_id === String(order.id) &&
-          row.status === "pending",
+          row.broker_order_id === String(order.id) && row.status === "pending",
       );
       if (!recorded) {
         await this.#recordOrder(card, intent, order, "pending");
@@ -484,7 +489,10 @@ export class ExecutionService {
       return;
     }
 
-    if (status === "filled" || (status === "cancelled" && filledQuantity(order) > 0)) {
+    if (
+      status === "filled" ||
+      (status === "cancelled" && filledQuantity(order) > 0)
+    ) {
       const quantity = filledQuantity(order, intent.quantity);
       let fillPrice: number;
       try {
@@ -499,7 +507,14 @@ export class ExecutionService {
         throw error;
       }
       try {
-        await this.#recordOrder(card, intent, order, "filled", quantity, fillPrice);
+        await this.#recordOrder(
+          card,
+          intent,
+          order,
+          "filled",
+          quantity,
+          fillPrice,
+        );
       } catch (error) {
         if (intent.order_type === "entry") {
           await this.#safetyFailure(
@@ -668,7 +683,10 @@ export class ExecutionService {
           snapshot =
             history.find((item) => item.order.id === stop.id)?.order ?? null;
         }
-        if (snapshot === null || normalizedStatus(snapshot.status) !== "pending") {
+        if (
+          snapshot === null ||
+          normalizedStatus(snapshot.status) !== "pending"
+        ) {
           break;
         }
       }
@@ -682,7 +700,9 @@ export class ExecutionService {
       if (ledger === undefined) {
         continue;
       }
-      const parent = activeCards.find((candidate) => candidate.id === ledger.card_id);
+      const parent = activeCards.find(
+        (candidate) => candidate.id === ledger.card_id,
+      );
       if (parent === undefined) {
         throw new Error(
           `Protective stop ${stop.id} has no corresponding active card.`,
@@ -746,10 +766,7 @@ export class ExecutionService {
   ): Promise<void> {
     const key = `${intent.id}:${order.id}`;
     const lastRequestAt = this.#cancelRequested.get(key);
-    if (
-      lastRequestAt !== undefined &&
-      now.getTime() - lastRequestAt < 5_000
-    ) {
+    if (lastRequestAt !== undefined && now.getTime() - lastRequestAt < 5_000) {
       return;
     }
     this.#cancelRequested.set(key, now.getTime());
@@ -933,16 +950,11 @@ export class ExecutionService {
       (item) => item.order.id === order.id && item.fill !== null,
     );
     if (fills.length === 0) {
-      await this.rpc.logEvent(
-        "order.fill",
-        this.environment,
-        card.id,
-        {
-          broker_order_id: order.id,
-          quantity,
-          average_price: averagePrice,
-        },
-      );
+      await this.rpc.logEvent("order.fill", this.environment, card.id, {
+        broker_order_id: order.id,
+        quantity,
+        average_price: averagePrice,
+      });
       return;
     }
     for (const item of fills) {
@@ -950,18 +962,13 @@ export class ExecutionService {
       if (fill === null || fill === undefined) {
         continue;
       }
-      await this.rpc.logEvent(
-        "order.fill",
-        this.environment,
-        card.id,
-        {
-          broker_order_id: order.id,
-          fill_id: fill.id,
-          quantity: fill.quantity,
-          price: fill.price,
-          filled_at: fill.filledAt,
-        },
-      );
+      await this.rpc.logEvent("order.fill", this.environment, card.id, {
+        broker_order_id: order.id,
+        fill_id: fill.id,
+        quantity: fill.quantity,
+        price: fill.price,
+        filled_at: fill.filledAt,
+      });
     }
   }
 
@@ -973,17 +980,15 @@ export class ExecutionService {
       this.broker.getPendingOrders(),
       this.broker.getOrderHistory(intent.ticker, 50),
     ]);
-    const candidates = [
-      ...pending,
-      ...history.map((item) => item.order),
-    ];
+    const candidates = [...pending, ...history.map((item) => item.order)];
     const earliest = Date.parse(intent.created_at) - 30_000;
     const latest = now.getTime() + quoteFutureToleranceMs;
     const matches = new Map<number, T212Order>();
     for (const order of candidates) {
-      const createdAt = order.createdAt === undefined
-        ? Number.NaN
-        : Date.parse(order.createdAt);
+      const createdAt =
+        order.createdAt === undefined
+          ? Number.NaN
+          : Date.parse(order.createdAt);
       const expectedType = intent.order_kind.toUpperCase();
       if (
         !Number.isFinite(createdAt) ||
@@ -1040,7 +1045,9 @@ export class ExecutionService {
     });
     const submitted = rows[0];
     if (submitted === undefined) {
-      throw new Error(`Intent RPC returned no updated intent for ${intent.id}.`);
+      throw new Error(
+        `Intent RPC returned no updated intent for ${intent.id}.`,
+      );
     }
     return submitted;
   }
@@ -1121,7 +1128,8 @@ export class ExecutionService {
       quantity,
       referencePrice: price,
       setupName: "risk-flatten",
-      reason: "A protective order could not be confirmed; approval is required to flatten.",
+      reason:
+        "A protective order could not be confirmed; approval is required to flatten.",
     });
   }
 
@@ -1188,7 +1196,9 @@ function findIntent(
   intents: readonly ExecutionIntentRow[],
   ...types: string[]
 ): ExecutionIntentRow | null {
-  const matching = intents.filter((intent) => types.includes(intent.order_type));
+  const matching = intents.filter((intent) =>
+    types.includes(intent.order_type),
+  );
   if (matching.length > 1) {
     throw new Error("A card has multiple intents for the same execution step.");
   }
@@ -1215,7 +1225,9 @@ function normalizedStatus(
   if (["REJECTED", "FAILED"].includes(normalized)) {
     return "rejected";
   }
-  throw new Error(`Trading 212 returned an unsupported order status: ${status}.`);
+  throw new Error(
+    `Trading 212 returned an unsupported order status: ${status}.`,
+  );
 }
 
 function filledQuantity(order: T212Order, fallback = 0): number {

@@ -21,6 +21,7 @@
     "maxLossPerTradeGbp": 15,
     "maxTradesPerDay": 3,
     "maxPositionGbp": 500,
+    "maxSharesPerTrade": 2,
     "minRewardRisk": 1
   },
   "order": {

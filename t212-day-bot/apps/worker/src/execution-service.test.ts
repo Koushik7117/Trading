@@ -156,6 +156,11 @@ function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
     decideCard: async () => [],
     claimApprovedCard: async () => [],
     getExecutionCards: async () => [],
+    getDashboardCards: async () => [],
+    getDashboardPositions: async () => [],
+    syncDashboardPositions: async () => true,
+    isSupportedTicker: async () => true,
+    syncSupportedTickers: async () => true,
     beginExecutionIntent: async () => [],
     updateExecutionIntent: async () => [],
     getExecutionIntents: async () => [],
@@ -240,6 +245,46 @@ describe("execution service", () => {
     expect(broker.placeStopOrder).not.toHaveBeenCalled();
   });
 
+  it("blocks live entries above the configured first-week share cap", async () => {
+    const fields = {
+      ticker: "TSLA",
+      side: "buy" as const,
+      quantity: 3,
+      entryType: "limit" as const,
+      limitPrice: 100,
+      stopPrice: 90,
+      targetPrice: 120,
+    };
+    const card = {
+      ...makeCard("approved"),
+      quantity: fields.quantity,
+      environment: "live",
+      fingerprint: fingerprintOrder(fields),
+    };
+    const failTradeCard = vi.fn(async () => true);
+    const broker = makeBroker();
+    const service = new ExecutionService(
+      makeRpc({
+        getExecutionCards: async () => [card],
+        failTradeCard,
+      }),
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "live",
+    );
+
+    await service.tick(now);
+
+    expect(failTradeCard).toHaveBeenCalledWith(
+      card.id,
+      expect.stringContaining("share cap is 2"),
+    );
+    expect(broker.placeLimitOrder).not.toHaveBeenCalled();
+    expect(broker.placeMarketOrder).not.toHaveBeenCalled();
+  });
+
   it("submits a claimed approved entry once and protects its confirmed fill", async () => {
     const card = makeCard("approved");
     const intents: ExecutionIntentRow[] = [];
@@ -252,19 +297,25 @@ describe("execution service", () => {
       getExecutionIntents: async (id = null) =>
         intents.filter((intent) => id === null || intent.card_id === id),
       beginExecutionIntent: async (args) => {
-        const intent = makeIntent(args.p_order_type, `intent-${args.p_order_type}`, {
-          ticker: args.p_ticker,
-          side: args.p_side,
-          quantity: args.p_quantity,
-          orderKind: args.p_order_kind,
-          limitPrice: args.p_limit_price,
-          stopPrice: args.p_stop_price,
-        });
+        const intent = makeIntent(
+          args.p_order_type,
+          `intent-${args.p_order_type}`,
+          {
+            ticker: args.p_ticker,
+            side: args.p_side,
+            quantity: args.p_quantity,
+            orderKind: args.p_order_kind,
+            limitPrice: args.p_limit_price,
+            stopPrice: args.p_stop_price,
+          },
+        );
         intents.push(intent);
         return [intent];
       },
       updateExecutionIntent: async (args) => {
-        const index = intents.findIndex((intent) => intent.id === args.p_intent_id);
+        const index = intents.findIndex(
+          (intent) => intent.id === args.p_intent_id,
+        );
         const current = intents[index];
         if (index < 0 || current === undefined) {
           throw new Error("Missing test intent.");

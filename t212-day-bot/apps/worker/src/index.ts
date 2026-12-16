@@ -1,7 +1,10 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "@t212/core";
-import { createOfflinePipeline, createLivePipeline } from "./candidate-pipeline.js";
+import {
+  createOfflinePipeline,
+  createLivePipeline,
+} from "./candidate-pipeline.js";
 import {
   CandidateCardService,
   loadApprovalCardConfiguration,
@@ -41,7 +44,21 @@ if (offline) {
       "Live execution requires the Supabase RPC and Trading 212 clients.",
     );
   }
-  await broker.getInstruments();
+  const instruments = await broker.getInstruments();
+  await rpc.syncSupportedTickers(
+    startup.environment,
+    instruments.flatMap(({ ticker }) => {
+      const normalized = ticker.toUpperCase();
+      if (!normalized.endsWith("_US_EQ")) {
+        return [];
+      }
+      const symbol = normalized.slice(0, -"_US_EQ".length);
+      if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)) {
+        return [];
+      }
+      return [{ symbol, ticker: normalized }];
+    }),
+  );
   const pack = new PackBridge();
   const cardService = new CandidateCardService(
     rpc,

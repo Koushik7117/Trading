@@ -17,6 +17,7 @@
     "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings=0",
     "test": "npm run build --workspaces --if-present && node node_modules/vitest/vitest.mjs run",
     "format": "node node_modules/prettier/bin/prettier.cjs --write .",
+    "go-live:check": "npm run build --workspace @t212/core && node scripts/go-live-check.mjs",
     "t212:check": "npm run build --workspace @t212/core && npm run build --workspace @t212/t212 && npm run t212:check --workspace @t212/t212"
   },
   "devDependencies": {

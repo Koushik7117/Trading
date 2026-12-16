@@ -16,7 +16,7 @@ and a demo-first order executor.
   before using the API. This software is for personal use only.
 - **Not financial advice:** this software reads delayed public data and does
   arithmetic; it is not financial advice. Most day traders lose money.
-- **Phase 5 is not live-certified:** no live orders have been validated. Verify
+- **Not live-certified:** no live orders have been validated. Verify
   the complete workflow on the demo ISA before considering any live use.
 
 Do not put credentials in source control. `.env.example` lists variable names
@@ -98,7 +98,11 @@ project's **SQL Editor**, paste and run
 file once, in that order. Do not run migration files piecemeal. The SQL file
 under `supabase/tests/` is a test, not a migration; do not run it as setup SQL.
 Phase 5 adds environment-specific daily risk state, execution-intent
-reconciliation, and the atomic daily-trade-limit claim RPC.
+reconciliation, and the atomic daily-trade-limit claim RPC. Then run
+`supabase/migrations/20261216143700_phase6_dashboard.sql` once. Phase 6 adds
+owner-only dashboard RPCs, worker-synced broker positions, and the selected
+environment's supported US-equity list. These migrations must be run manually
+in the Supabase SQL Editor; do not use the Supabase CLI or Docker.
 
 Set the owner email once through the worker RPC using the service-role key
 before enabling owner-only dashboard functions. Approval tokens are hashed
@@ -166,3 +170,58 @@ The executor uses delayed public quotes for checks and arithmetic; it does not
 guarantee execution prices or eliminate market risk. Review the Trading 212 API
 terms and configured limits before running it, and keep the kill switch
 available. This is not financial advice; most day traders lose money.
+
+## Dashboard and go-live hardening (Phase 6)
+
+The web app provides Approvals, Today, Watchlist, Config, and Audit log pages.
+Sign in with the configured Supabase Auth owner account. It reads and changes
+application state only through owner-checked RPC functions. The environment
+banner is green for demo and red for live. Today shows the risk monitor's latest
+broker-position snapshot, daily P&L, recorded orders, scan status, and recent
+skipped/blocked candidates. Watchlist additions are limited to symbols in the
+Trading 212 US-equity instrument list last synced by the worker.
+
+The Config page is read-only and shows the validated `config/bot.config.json`
+packaged with the web build. Rebuild or redeploy the web app after changing
+that file. Position snapshots and the supported ticker list refresh when the
+worker runs; the timestamp in Today indicates snapshot freshness.
+
+### Go-live checklist
+
+Live mode remains guarded even when `T212_ALLOW_LIVE=true`. Before attempting
+live startup:
+
+1. Complete and review at least 14 days of the full workflow on the demo ISA.
+2. Set positive `risk.dailyLossLimitGbp` and `risk.maxPositionGbp` values in
+   `config/bot.config.json`.
+3. Restrict the live Trading 212 API key to your IP address in Trading 212's
+   key settings, and verify that restriction there.
+4. Keep `risk.maxSharesPerTrade` at `1` or `2` for the first live week. This
+   cap is enforced on candidate creation and again before an order is sent.
+5. Copy `config/go-live-checklist.example.json` to the ignored local file
+   `config/go-live-checklist.json`. Enter the actual ISO-8601 start and
+   completion timestamps for the 14-day demo run, and set both confirmation
+   fields to `true` only after verifying the IP restriction and intending to
+   enable live mode. Leave `liveTradingStartedAt` as `null` until the first live
+   trading day, then record its actual ISO-8601 timestamp. These history and
+   provider-setting confirmations are self-attested because Trading 212 does
+   not expose them through this app.
+6. In the worker environment (or local `.env`), deliberately set
+   `T212_ENV=live` and `T212_ALLOW_LIVE=true`, then run:
+
+   ```powershell
+   npm run go-live:check
+   ```
+
+The script validates the dates and risk limits and writes an ignored,
+config-bound pass record under `.runtime/`. The worker refuses live startup if
+the checklist has not passed or if the config/checklist changes afterward;
+rerun the script after any changes. Live startup blocks a share cap above two
+until seven days have elapsed from the recorded live start. The checklist does not validate
+the correctness of self-attested dates or the provider's IP restriction; verify
+those directly yourself.
+
+The kill switch is available in the authenticated dashboard and requires
+confirmation before it is changed. Keep the dashboard configured for the same
+environment as the worker. Approval cards still require an explicit owner
+decision; the dashboard never exposes approval tokens.

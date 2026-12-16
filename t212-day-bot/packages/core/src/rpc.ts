@@ -6,6 +6,7 @@ import type {
   ExecutionIntentRow,
   Json,
   OrderRow,
+  PositionSnapshotRow,
   TradeCardRow,
   WatchlistRow,
 } from "./database.types.js";
@@ -75,6 +76,22 @@ export interface BotRpcApi {
     maxTradesPerDay: number,
   ): Promise<TradeCardRow[]>;
   getExecutionCards(environment: TradingEnvironment): Promise<TradeCardRow[]>;
+  getDashboardCards(environment: TradingEnvironment): Promise<TradeCardRow[]>;
+  getDashboardPositions(
+    environment: TradingEnvironment,
+  ): Promise<PositionSnapshotRow[]>;
+  syncDashboardPositions(
+    environment: TradingEnvironment,
+    positions: Json,
+  ): Promise<boolean>;
+  isSupportedTicker(
+    ticker: string,
+    environment: TradingEnvironment,
+  ): Promise<boolean>;
+  syncSupportedTickers(
+    environment: TradingEnvironment,
+    tickers: { symbol: string; ticker: string }[],
+  ): Promise<boolean>;
   beginExecutionIntent(
     args: Database["public"]["Functions"]["rpc_begin_execution_intent"]["Args"],
   ): Promise<ExecutionIntentRow[]>;
@@ -124,7 +141,15 @@ export interface BotRpcApi {
     limit?: number,
     environment?: TradingEnvironment,
   ): Promise<OrderRow[]>;
-  getAuditLog(limit?: number, before?: string | null): Promise<AuditLogRow[]>;
+  getAuditLog(
+    limit?: number,
+    before?: string | null,
+    environment?: TradingEnvironment,
+  ): Promise<AuditLogRow[]>;
+}
+
+export interface BrowserRpcApi extends BotRpcApi {
+  auth: SupabaseClient<Database>["auth"];
 }
 
 function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
@@ -182,14 +207,43 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
       unwrapRpc(
         client.rpc("rpc_get_execution_cards", { p_environment: environment }),
       ),
+    getDashboardCards: (environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_dashboard_cards", { p_environment: environment }),
+      ),
+    getDashboardPositions: (environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_dashboard_positions", {
+          p_environment: environment,
+        }),
+      ),
+    syncDashboardPositions: (environment, positions) =>
+      unwrapRpc(
+        client.rpc("rpc_sync_dashboard_positions", {
+          p_environment: environment,
+          p_positions: positions,
+        }),
+      ),
+    isSupportedTicker: (ticker, environment) =>
+      unwrapRpc(
+        client.rpc("rpc_is_supported_ticker", {
+          p_environment: environment,
+          p_ticker: ticker,
+        }),
+      ),
+    syncSupportedTickers: (environment, tickers) =>
+      unwrapRpc(
+        client.rpc("rpc_sync_supported_tickers", {
+          p_environment: environment,
+          p_tickers: tickers,
+        }),
+      ),
     beginExecutionIntent: (args) =>
       unwrapRpc(client.rpc("rpc_begin_execution_intent", args)),
     updateExecutionIntent: (args) =>
       unwrapRpc(client.rpc("rpc_update_execution_intent", args)),
     getExecutionIntents: (cardId = null) =>
-      unwrapRpc(
-        client.rpc("rpc_get_execution_intents", { p_card_id: cardId }),
-      ),
+      unwrapRpc(client.rpc("rpc_get_execution_intents", { p_card_id: cardId })),
     failTradeCard: (cardId, reason) =>
       unwrapRpc(
         client.rpc("rpc_fail_trade_card", {
@@ -257,10 +311,21 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
               p_limit: limit,
             }),
           ),
-    getAuditLog: (limit = 100, before = null) =>
-      unwrapRpc(
-        client.rpc("rpc_get_audit_log", { p_limit: limit, p_before: before }),
-      ),
+    getAuditLog: (limit = 100, before = null, environment) =>
+      environment === undefined
+        ? unwrapRpc(
+            client.rpc("rpc_get_audit_log", {
+              p_limit: limit,
+              p_before: before,
+            }),
+          )
+        : unwrapRpc(
+            client.rpc("rpc_get_audit_log_for_environment", {
+              p_environment: environment,
+              p_limit: limit,
+              p_before: before,
+            }),
+          ),
   };
 }
 
@@ -281,7 +346,7 @@ export function createWorkerRpcApi(
 export function createBrowserRpcApi(
   supabaseUrl: string,
   anonKey: string,
-): BotRpcApi & { auth: SupabaseClient<Database>["auth"] } {
+): BrowserRpcApi {
   const client = createClient<Database>(supabaseUrl, anonKey);
   return {
     ...createRpcMethods(client),

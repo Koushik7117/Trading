@@ -27,4 +27,10 @@ describe("worker startup", () => {
       /T212_ALLOW_LIVE=true/,
     );
   });
+
+  it("requires a fresh go-live checklist pass before live startup", () => {
+    expect(() =>
+      validateStartup({ T212_ENV: "live", T212_ALLOW_LIVE: "true" }),
+    ).toThrow(/npm run go-live:check/);
+  });
 });

@@ -2,6 +2,7 @@ import {
   createLogger,
   type BotConfig,
   type BotRpcApi,
+  type Json,
   type TradingEnvironment,
 } from "@t212/core";
 import {
@@ -25,15 +26,13 @@ type RiskRpc = Pick<
   | "haltDay"
   | "initializeDayState"
   | "logEvent"
+  | "syncDashboardPositions"
   | "updateDailyRisk"
 >;
 
 type RiskBroker = Pick<
   Trading212Client,
-  | "cancelOrder"
-  | "getAccountSummary"
-  | "getPendingOrders"
-  | "getPositions"
+  "cancelOrder" | "getAccountSummary" | "getPendingOrders" | "getPositions"
 >;
 
 type RiskCardService = Pick<
@@ -83,6 +82,22 @@ export class RiskMonitor {
         this.broker.getPendingOrders(),
         this.rpc.getDayState(tradeDate, this.environment),
       ]);
+      const positionSnapshot: Json = positions
+        .filter((position) => position.quantity > 0)
+        .map((position) => ({
+          ticker: symbolFromT212(position.instrument.ticker),
+          instrument_ticker: position.instrument.ticker.toUpperCase(),
+          quantity: position.quantity,
+          quantity_available: position.quantityAvailableForTrading,
+          current_price: position.currentPrice,
+          average_price: position.averagePricePaid,
+          unrealized_pnl: position.walletImpact.unrealizedProfitLoss,
+          currency:
+            position.instrument.currency ??
+            position.walletImpact.currency ??
+            "USD",
+        }));
+      await this.rpc.syncDashboardPositions(this.environment, positionSnapshot);
       if (stateRows.length > 1) {
         throw new Error(`Multiple daily-state rows exist for ${tradeDate}.`);
       }
@@ -100,7 +115,9 @@ export class RiskMonitor {
         );
         state = initialized[0];
         if (state === undefined) {
-          throw new Error(`Daily state initialization failed for ${tradeDate}.`);
+          throw new Error(
+            `Daily state initialization failed for ${tradeDate}.`,
+          );
         }
         if (clock.open && nowNewYork.slice(11, 16) > "09:30") {
           await this.rpc.haltDay(
@@ -162,8 +179,7 @@ export class RiskMonitor {
       }
 
       if (hardLimitReached) {
-        const reason =
-          `Daily loss plus committed stop risk reached £${Math.abs(riskStatus.pnlAfterCommittedRiskGbp).toFixed(2)} against a £${this.config.risk.dailyLossLimitGbp.toFixed(2)} limit.`;
+        const reason = `Daily loss plus committed stop risk reached £${Math.abs(riskStatus.pnlAfterCommittedRiskGbp).toFixed(2)} against a £${this.config.risk.dailyLossLimitGbp.toFixed(2)} limit.`;
         const cancelErrors = await this.#cancelPendingEntries(
           pendingOrders,
           cards,
@@ -292,10 +308,7 @@ export class RiskMonitor {
         activeCardIds.has(intent.card_id),
     );
     for (const intent of unresolvedEntries) {
-      if (
-        intent.status === "submitted" &&
-        intent.broker_order_id !== null
-      ) {
+      if (intent.status === "submitted" && intent.broker_order_id !== null) {
         entryIds.add(intent.broker_order_id);
       }
     }
@@ -324,12 +337,10 @@ export class RiskMonitor {
       try {
         await this.broker.cancelOrder(order.id);
         const cardId =
-          orders.find(
-            (row) => row.broker_order_id === String(order.id),
-          )?.card_id ??
-          intents.find(
-            (intent) => intent.broker_order_id === String(order.id),
-          )?.card_id ??
+          orders.find((row) => row.broker_order_id === String(order.id))
+            ?.card_id ??
+          intents.find((intent) => intent.broker_order_id === String(order.id))
+            ?.card_id ??
           matchingIntent?.card_id;
         await this.rpc.logEvent(
           "risk.pending_entry_cancelled",
@@ -341,9 +352,7 @@ export class RiskMonitor {
           },
         );
       } catch (error) {
-        errors.push(
-          error instanceof Error ? error.message : String(error),
-        );
+        errors.push(error instanceof Error ? error.message : String(error));
       }
     }
     return errors;
@@ -398,7 +407,9 @@ export class RiskMonitor {
         continue;
       }
       const ticker = symbolFromT212(position.instrument.ticker);
-      const card = protectedCards.find((candidate) => candidate.ticker === ticker);
+      const card = protectedCards.find(
+        (candidate) => candidate.ticker === ticker,
+      );
       const quotePrice = await this.#referencePrice(ticker, position, now);
       const targetHit =
         card?.target_price !== null &&
@@ -431,7 +442,9 @@ export class RiskMonitor {
     );
     const price = quote.quotes[ticker]?.price ?? position.currentPrice;
     if (!Number.isFinite(price) || price <= 0) {
-      throw new Error(`No positive reference price is available for ${ticker}.`);
+      throw new Error(
+        `No positive reference price is available for ${ticker}.`,
+      );
     }
     return price;
   }
@@ -443,7 +456,9 @@ export function calculateCommittedRiskGbp(
   gbpUsd: number,
 ): number {
   if (!Number.isFinite(gbpUsd) || gbpUsd <= 0) {
-    throw new Error("Committed-risk calculation requires a positive GBP/USD rate.");
+    throw new Error(
+      "Committed-risk calculation requires a positive GBP/USD rate.",
+    );
   }
   let totalRisk = 0;
   for (const position of positions) {
@@ -453,8 +468,7 @@ export function calculateCommittedRiskGbp(
       );
     }
     const ticker = position.instrument.ticker.toUpperCase();
-    const currency =
-      position.instrument.currency?.toUpperCase() ?? "USD";
+    const currency = position.instrument.currency?.toUpperCase() ?? "USD";
     const quantity = Math.max(0, position.quantity);
     let remaining = quantity;
     let risk = 0;
@@ -473,7 +487,8 @@ export function calculateCommittedRiskGbp(
         break;
       }
       const covered = Math.min(remaining, Math.abs(stop.quantity));
-      risk += covered * Math.max(0, position.currentPrice - (stop.stopPrice ?? 0));
+      risk +=
+        covered * Math.max(0, position.currentPrice - (stop.stopPrice ?? 0));
       remaining -= covered;
     }
     risk += remaining * position.currentPrice;

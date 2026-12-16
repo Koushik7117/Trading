@@ -4,6 +4,8 @@ export type {
   DayStateRow,
   ExecutionIntentRow,
   OrderRow,
+  PositionSnapshotRow,
+  SupportedTickerRow,
   TradeCardRow,
   WatchlistRow,
 } from "./database.models.js";

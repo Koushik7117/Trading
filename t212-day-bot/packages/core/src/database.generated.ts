@@ -90,6 +90,26 @@ export type AuditLogRow = {
   actor_email: string | null;
 };
 
+export type PositionSnapshotRow = {
+  environment: string;
+  ticker: string;
+  instrument_ticker: string;
+  quantity: number;
+  quantity_available: number;
+  current_price: number;
+  average_price: number;
+  unrealized_pnl: number;
+  currency: string;
+  as_of: string;
+};
+
+export type SupportedTickerRow = {
+  environment: string;
+  ticker: string;
+  instrument_ticker: string;
+  updated_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -249,6 +269,18 @@ export type Database = {
           actor_email?: string | null;
         };
         Update: Partial<AuditLogRow>;
+        Relationships: [];
+      };
+      dashboard_positions: {
+        Row: PositionSnapshotRow;
+        Insert: PositionSnapshotRow;
+        Update: Partial<PositionSnapshotRow>;
+        Relationships: [];
+      };
+      supported_tickers: {
+        Row: SupportedTickerRow;
+        Insert: SupportedTickerRow;
+        Update: Partial<SupportedTickerRow>;
         Relationships: [];
       };
     };
@@ -436,6 +468,34 @@ export type Database = {
       rpc_get_audit_log: {
         Args: { p_limit?: number; p_before?: string | null };
         Returns: AuditLogRow[];
+      };
+      rpc_get_audit_log_for_environment: {
+        Args: {
+          p_environment: string;
+          p_limit?: number;
+          p_before?: string | null;
+        };
+        Returns: AuditLogRow[];
+      };
+      rpc_get_dashboard_cards: {
+        Args: { p_environment: string };
+        Returns: TradeCardRow[];
+      };
+      rpc_get_dashboard_positions: {
+        Args: { p_environment: string };
+        Returns: PositionSnapshotRow[];
+      };
+      rpc_sync_dashboard_positions: {
+        Args: { p_environment: string; p_positions: Json };
+        Returns: boolean;
+      };
+      rpc_is_supported_ticker: {
+        Args: { p_environment: string; p_ticker: string };
+        Returns: boolean;
+      };
+      rpc_sync_supported_tickers: {
+        Args: { p_environment: string; p_tickers: Json };
+        Returns: boolean;
       };
     };
     Enums: { [_ in never]: never };

@@ -1,9 +1,5 @@
 import { createHmac } from "node:crypto";
-import type {
-  BotConfig,
-  BotRpcApi,
-  TradeCardRow,
-} from "@t212/core";
+import type { BotConfig, BotRpcApi, TradeCardRow } from "@t212/core";
 import { loadBotConfig } from "@t212/core";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -91,9 +87,7 @@ const baseCard: TradeCardRow = {
   updated_at: "2026-10-19T14:15:00.000Z",
 };
 
-function makeRpc(
-  overrides: Partial<BotRpcApi> = {},
-): BotRpcApi {
+function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
   const methods: BotRpcApi = {
     configureOwnerEmail: async () => true,
     getWatchlist: async () => [],
@@ -109,6 +103,11 @@ function makeRpc(
     getCardForApproval: async () => [baseCard],
     decideCard: async () => [baseCard],
     claimApprovedCard: async () => [baseCard],
+    getDashboardCards: async () => [],
+    getDashboardPositions: async () => [],
+    syncDashboardPositions: async () => true,
+    isSupportedTicker: async () => true,
+    syncSupportedTickers: async () => true,
     recordOrder: async () => "order-id",
     updateDayState: async () => [],
     initializeDayState: async () => [],
@@ -177,13 +176,15 @@ describe("approval card service", () => {
         .update(payload ?? "", "utf8")
         .digest("base64url"),
     );
-    expect(JSON.parse(Buffer.from(payload ?? "", "base64url").toString())).toMatchObject({
+    expect(
+      JSON.parse(Buffer.from(payload ?? "", "base64url").toString()),
+    ).toMatchObject({
       cardId: baseCard.id,
       expiresAt: now + 5 * 60_000,
     });
-    expect(signApprovalToken(baseCard.id, approval.hmacSecret, 5, now)).not.toBe(
-      token,
-    );
+    expect(
+      signApprovalToken(baseCard.id, approval.hmacSecret, 5, now),
+    ).not.toBe(token);
   });
 
   it("creates an idempotent-data card, stores only a signed-token hash, and sends authenticated-page links", async () => {
@@ -254,7 +255,10 @@ describe("approval card service", () => {
       makeRpc({ logEvent }),
       {
         send: async () => {
-          throw new NotificationDeliveryError("Email delivery failed.", baseCard.id);
+          throw new NotificationDeliveryError(
+            "Email delivery failed.",
+            baseCard.id,
+          );
         },
         sendAlert: async () => undefined,
       },

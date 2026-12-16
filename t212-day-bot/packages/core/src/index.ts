@@ -2,6 +2,8 @@ export { botConfigSchema, loadBotConfig } from "./config.js";
 export type { BotConfig } from "./config.js";
 export { getTradingEnvironment } from "./environment.js";
 export type { TradingEnvironment } from "./environment.js";
+export { goLiveChecklistSchema, validateGoLiveChecklist } from "./go-live.js";
+export type { GoLiveChecklist } from "./go-live.js";
 export { createLogger } from "./logger.js";
 export {
   createBrowserRpcApi,
@@ -16,6 +18,8 @@ export type {
   ExecutionIntentRow,
   Json,
   OrderRow,
+  PositionSnapshotRow,
+  SupportedTickerRow,
   TradeCardRow,
   WatchlistRow,
 } from "./database.types.js";
