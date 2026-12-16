@@ -86,6 +86,15 @@ instruments; it does not place or modify orders. The client validates API
 responses, observes rate-limit headers, and caches the instrument list. Live
 mode remains guarded by both `T212_ENV=live` and `T212_ALLOW_LIVE=true`.
 
+To refresh the environment-specific watchlist validation snapshot without
+starting the worker's scanning or execution services, run
+`npm run t212:sync-instruments -- AVGO`. It requires Trading 212 credentials
+for the selected environment and `SUPABASE_URL`. On Windows, the command
+securely prompts for `SUPABASE_SERVICE_ROLE_KEY` if it is not already set in
+the process environment; the value is not saved to `.env`. The command reports
+whether the requested symbol was returned by Trading 212; an absent symbol
+cannot be added to the watchlist.
+
 ## Database
 
 The worker and web app access application data through the typed RPC wrappers
@@ -104,10 +113,19 @@ owner-only dashboard RPCs, worker-synced broker positions, and the selected
 environment's supported US-equity list. These migrations must be run manually
 in the Supabase SQL Editor; do not use the Supabase CLI or Docker.
 
-Set the owner email once through the worker RPC using the service-role key
-before enabling owner-only dashboard functions. Approval tokens are hashed
-inside Postgres and are never returned by an RPC. Keep the Supabase service-role
-key in the worker environment only.
+If Phase 6 is already installed, run
+`supabase/migrations/20261216152000_phase6_dashboard_owner_access.sql` in the
+SQL Editor once to grant the authenticated role access to the day-state RPC.
+New installs get this grant from the Phase 6 migration.
+
+Set `OWNER_EMAIL` to the exact email used by your Supabase Auth account and
+`VITE_OWNER_EMAIL` in the web environment. Configure the database allow-list
+once with `npm run configure-owner`; this uses the worker-only service-role RPC
+and does not print the service-role key. The command defaults to the demo
+environment; set `T212_ENV=live` only if you intend to configure that
+environment's audit context. Approval tokens are hashed inside Postgres and
+are never returned by an RPC. Keep the Supabase service-role key in the worker
+environment only.
 
 ## Trade-card approvals (Phase 4)
 

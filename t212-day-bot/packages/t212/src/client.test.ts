@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { z } from "zod";
 import {
+  getSupportedUsTickerSnapshot,
   T212ResponseError,
   Trading212Client,
   UnknownTickerError,
@@ -31,6 +32,20 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 describe("Trading212Client", () => {
+  it("creates a normalized snapshot of supported US equity symbols", () => {
+    expect(
+      getSupportedUsTickerSnapshot([
+        { ticker: "avgo_us_eq" },
+        { ticker: "AAPL_US_EQ" },
+        { ticker: "VUSA_GB_ETF" },
+        { ticker: "INVALID-_US_EQ" },
+      ]),
+    ).toEqual([
+      { symbol: "AVGO", ticker: "AVGO_US_EQ" },
+      { symbol: "AAPL", ticker: "AAPL_US_EQ" },
+    ]);
+  });
+
   it("uses Basic auth and validates the documented read endpoint responses", async () => {
     let instrumentRequests = 0;
     server.use(

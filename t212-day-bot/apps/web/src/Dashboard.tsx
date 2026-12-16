@@ -16,6 +16,7 @@ type AuthState =
   | { kind: "checking" }
   | { kind: "signed-out"; message: string | null }
   | { kind: "wrong-owner" }
+  | { kind: "dashboard-setup-error"; message: string }
   | { kind: "owner" }
   | { kind: "configuration-error"; message: string };
 
@@ -109,8 +110,8 @@ export default function Dashboard() {
     }
     setRefreshing(true);
     try {
+      const killSwitch = await api.getKillSwitch();
       const [
-        killSwitch,
         cards,
         positions,
         orders,
@@ -118,7 +119,6 @@ export default function Dashboard() {
         watchlist,
         audit,
       ] = await Promise.all([
-        api.getKillSwitch(),
         api.getDashboardCards(environment),
         api.getDashboardPositions(environment),
         api.getOrders(null, 500, environment),
@@ -137,7 +137,26 @@ export default function Dashboard() {
       });
       setLoadError(null);
     } catch (error) {
-      setLoadError(errorMessage(error));
+      const message = errorMessage(error);
+      if (/Only OWNER_EMAIL may perform this action/i.test(message)) {
+        setAuth({
+          kind: "dashboard-setup-error",
+          message:
+            "The signed-in email does not match the OWNER_EMAIL configured in Supabase, or that database value is unset. Set OWNER_EMAIL to the same address as VITE_OWNER_EMAIL, run npm run configure-owner from the project root, then reload this page.",
+        });
+      } else if (
+        /permission denied for function rpc_get_day_state_for_environment/i.test(
+          message,
+        )
+      ) {
+        setAuth({
+          kind: "dashboard-setup-error",
+          message:
+            "The authenticated role is missing permission for the dashboard day-state RPC. Apply supabase/migrations/20261216152000_phase6_dashboard_owner_access.sql in the Supabase SQL Editor, then reload this page.",
+        });
+      } else {
+        setLoadError(message);
+      }
     } finally {
       setRefreshing(false);
     }
@@ -225,6 +244,21 @@ export default function Dashboard() {
         />
         <button className="secondary-button" onClick={() => void signOut()}>
           Sign out
+        </button>
+      </main>
+    );
+  }
+  if (auth.kind === "dashboard-setup-error") {
+    return (
+      <main className="dashboard-auth">
+        <EnvironmentBanner />
+        <Notice title="Supabase dashboard setup required" message={auth.message} />
+        <button
+          className="secondary-button"
+          onClick={() => window.location.reload()}
+          type="button"
+        >
+          Reload after fixing setup
         </button>
       </main>
     );
@@ -668,7 +702,7 @@ function WatchlistPage({
     try {
       if (!(await api.isSupportedTicker(normalized, activeEnvironment))) {
         throw new Error(
-          "That symbol is not in the current Trading 212 US-equity list. Start the worker to sync instruments, then try again.",
+          `That symbol is not in the synced Trading 212 US-equity list for ${activeEnvironment}. Run npm run t212:sync-instruments -- ${normalized} to refresh it, then try again. If it is still missing, Trading 212 did not return it for this environment.`,
         );
       }
       await api.setWatchlistTicker(normalized, true, activeEnvironment);
@@ -734,8 +768,9 @@ function WatchlistPage({
           </button>
         </form>
         <p className="muted">
-          The worker must be running to validate additions against the current
-          US-equity list.
+          Refresh the selected environment&apos;s instrument list with{" "}
+          <code>npm run t212:sync-instruments</code>. This sync-only command
+          does not start scans or order execution.
         </p>
       </section>
       <section className="panel">

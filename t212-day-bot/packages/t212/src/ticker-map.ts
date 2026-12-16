@@ -3,6 +3,23 @@ import type { T212Instrument } from "./schemas.js";
 const usEquitySuffix = "_US_EQ";
 const tickerPattern = /^[A-Z][A-Z0-9.]*$/;
 
+export function getSupportedUsTickerSnapshot(
+  instruments: readonly T212Instrument[],
+): { symbol: string; ticker: string }[] {
+  return instruments.flatMap(({ ticker }) => {
+    const normalized = ticker.toUpperCase();
+    if (!normalized.endsWith(usEquitySuffix)) {
+      return [];
+    }
+
+    const symbol = normalized.slice(0, -usEquitySuffix.length);
+    if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)) {
+      return [];
+    }
+    return [{ symbol, ticker: normalized }];
+  });
+}
+
 export class UnknownTickerError extends Error {
   constructor(ticker: string, reason: string) {
     super(`Unsupported Trading 212 ticker "${ticker}": ${reason}`);

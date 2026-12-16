@@ -640,6 +640,7 @@ export {
   T212ResponseError,
 };
 export {
+  getSupportedUsTickerSnapshot,
   TickerMapNotLoadedError,
   UnknownTickerError,
   UsTickerMap,

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "@t212/core";
+import { getSupportedUsTickerSnapshot } from "@t212/t212";
 import {
   createOfflinePipeline,
   createLivePipeline,
@@ -47,17 +48,7 @@ if (offline) {
   const instruments = await broker.getInstruments();
   await rpc.syncSupportedTickers(
     startup.environment,
-    instruments.flatMap(({ ticker }) => {
-      const normalized = ticker.toUpperCase();
-      if (!normalized.endsWith("_US_EQ")) {
-        return [];
-      }
-      const symbol = normalized.slice(0, -"_US_EQ".length);
-      if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)) {
-        return [];
-      }
-      return [{ symbol, ticker: normalized }];
-    }),
+    getSupportedUsTickerSnapshot(instruments),
   );
   const pack = new PackBridge();
   const cardService = new CandidateCardService(

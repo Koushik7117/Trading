@@ -435,6 +435,8 @@ grant execute on function public.rpc_get_orders_for_environment(
 grant execute on function public.rpc_get_audit_log_for_environment(
   text, integer, timestamptz
 ) to authenticated, service_role;
+grant execute on function public.rpc_get_day_state_for_environment(date, text)
+  to authenticated, service_role;
 grant execute on function public.rpc_get_kill_switch()
   to authenticated, service_role;
 
