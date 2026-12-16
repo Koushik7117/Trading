@@ -16,6 +16,8 @@ brokerage and trade approval flows will be added in later phases.
   before using the API. This software is for personal use only.
 - **Not financial advice:** this software reads delayed public data and does
   arithmetic; it is not financial advice. Most day traders lose money.
+- **Phase 3 is proposal-only:** scheduled scans create in-memory candidates;
+  they do not create trade cards or place orders.
 
 Do not put credentials in source control. `.env.example` lists variable names
 only; set actual values in your local environment.
@@ -23,7 +25,7 @@ only; set actual values in your local environment.
 ## Prerequisites
 
 - Node.js 20.19 or newer and npm
-- Python 3.8 or newer for the pack bridge in a later phase
+- Python 3.8 or newer for the pack bridge
 
 ## Setup
 
@@ -46,6 +48,27 @@ The web development server is available with:
 ```powershell
 npm run dev --workspace @t212/web
 ```
+
+## Candidate scans (Phase 3)
+
+The worker schedules scans in the configured New York trading window, using
+the embedded NYSE calendar and early-close times. Live scans require the
+Supabase worker credentials and the selected Trading 212 environment's
+read-only API credentials, plus a day-state row with starting equity for the
+current trading day. Candidates are checked through the vendored
+scanner, news, entry, exit, time-machine, budget, and risk tools; this phase
+does not create trade cards or place orders.
+
+To exercise the full fixture pipeline without Supabase, broker credentials, or
+network access:
+
+```powershell
+npm run offline --workspace @t212/worker
+```
+
+The offline fixture uses a clearly synthetic GBP/USD rate, not a current quote.
+Candidate de-duplication and the pack's local news/risk state are kept under
+`.runtime/worker/` and ignored by Git.
 
 ## Trading 212 read-only check
 

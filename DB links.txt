@@ -14,3 +14,10 @@ SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhY
 
 
 
+$env:T212_ENV = "demo"
+$env:T212_API_KEY_DEMO = "36885276ZyfbtMDPzpkMcwUWWzhytheAHEWWc"
+$env:T212_API_SECRET_DEMO = "cHZ8Uu8irq_ruLzWKn1HCZninkL3bMzWT5rrBul4hZ8"
+npm run t212:check
+
+
+

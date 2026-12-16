@@ -1,0 +1,14 @@
+{
+  "nowNewYork": "2026-10-19 10:15",
+  "watchlist": ["TSLA"],
+  "killSwitch": false,
+  "dayState": null,
+  "account": {
+    "currency": "GBP",
+    "cashAvailableToTradeGbp": 3846.153846153846,
+    "positions": []
+  },
+  "instrumentTickers": ["TSLA_US_EQ"],
+  "gbpUsdRate": 1.3,
+  "rateSource": "synthetic offline fixture rate; not a current quote"
+}
