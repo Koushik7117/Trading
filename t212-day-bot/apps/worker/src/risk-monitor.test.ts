@@ -1,5 +1,5 @@
 import type { T212Order, T212Position } from "@t212/t212";
-import { loadBotConfig } from "@t212/core";
+import type { BotConfig } from "@t212/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   assessDailyRisk,
@@ -40,6 +40,36 @@ const protectiveStop: T212Order = {
   value: null,
 };
 
+const testConfig: BotConfig = {
+  scan: {
+    intervalMinutes: 15,
+    tradingWindow: {
+      start: "09:45",
+      end: "15:30",
+      timeZone: "America/New_York",
+    },
+    setups: ["breakout_20d"],
+  },
+  watchlist: { source: "supabase" },
+  card: { expiryMinutes: 5, maxPriceDriftPct: 0.3 },
+  risk: {
+    dailyLossLimitGbp: 50,
+    softLimitPct: 70,
+    maxLossPerTradeGbp: 15,
+    maxTradesPerDay: 3,
+    maxPositionGbp: 500,
+    maxSharesPerTrade: 2,
+    minRewardRisk: 1,
+  },
+  order: {
+    entryType: "limit",
+    flatByNy: "15:55",
+    executionTimeoutSeconds: 120,
+  },
+  notify: { channels: ["email"] },
+  killSwitch: { default: false },
+};
+
 describe("daily committed risk", () => {
   it("counts stop risk for covered shares and full notional for uncovered shares", () => {
     expect(calculateCommittedRiskGbp([position], [protectiveStop], 1.25)).toBe(
@@ -75,6 +105,22 @@ describe("daily committed risk", () => {
       ),
     ).toThrow(/Cannot convert risk value/);
   });
+
+  it("counts non-US holdings using their wallet currency and value", () => {
+    const nonUsPosition: T212Position = {
+      ...position,
+      currentPrice: 10_000,
+      instrument: { currency: "GBX", ticker: "VUSA_GB_EQ" },
+      quantity: 1,
+      walletImpact: {
+        ...position.walletImpact,
+        currency: "GBP",
+        currentValue: 100,
+      },
+    };
+
+    expect(calculateCommittedRiskGbp([nonUsPosition], [], 1.25)).toBe(100);
+  });
 });
 
 describe("dashboard position snapshots", () => {
@@ -84,6 +130,17 @@ describe("dashboard position snapshots", () => {
       ...position,
       quantity: 1,
       quantityAvailableForTrading: 1,
+    };
+    const nonUsPosition: T212Position = {
+      ...snapshotPosition,
+      instrument: { currency: "GBX", ticker: "VUSA_GB_EQ" },
+      quantity: 0.1,
+      quantityAvailableForTrading: 0.1,
+      walletImpact: {
+        ...snapshotPosition.walletImpact,
+        currency: "GBP",
+        currentValue: 10,
+      },
     };
     const snapshotStop = { ...protectiveStop, quantity: -1 };
     const syncDashboardPositions = vi.fn(async () => true);
@@ -128,7 +185,7 @@ describe("dashboard position snapshots", () => {
         totalValue: 1_000,
       }),
       getPendingOrders: async () => [snapshotStop],
-      getPositions: async () => [snapshotPosition],
+      getPositions: async () => [snapshotPosition, nonUsPosition],
     };
     const pack = {
       marketClock: async (nowNewYork: string) => ({
@@ -163,7 +220,7 @@ describe("dashboard position snapshots", () => {
       broker,
       pack,
       cards,
-      loadBotConfig(),
+      testConfig,
       "demo",
     );
 
@@ -180,6 +237,12 @@ describe("dashboard position snapshots", () => {
           current_price: 100,
           average_price: 100,
           currency: "USD",
+        }),
+        expect.objectContaining({
+          ticker: "VUSA_GB_EQ",
+          instrument_ticker: "VUSA_GB_EQ",
+          quantity: 0.1,
+          currency: "GBX",
         }),
       ]),
     );
