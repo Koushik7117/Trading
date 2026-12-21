@@ -68,6 +68,7 @@ export class ExecutionService {
   #running = false;
   #bypassSafetyChecks = false;
   readonly #cancelRequested = new Map<string, number>();
+  readonly #intentionalStopCancellations = new Set<number>();
   readonly #alertedErrors = new Set<string>();
   readonly #unknownHandled = new Set<string>();
   readonly #completedSafetyFailures = new Set<string>();
@@ -599,12 +600,16 @@ export class ExecutionService {
     if (status === "cancelled") {
       await this.#recordOrder(card, intent, order, "cancelled");
       if (intent.order_type === "stop") {
-        await this.#safetyFailure(
-          card,
-          "The protective stop was cancelled without a fill.",
-          now,
-          true,
-        );
+        const intentionallyCancelled =
+          this.#intentionalStopCancellations.delete(order.id);
+        if (!intentionallyCancelled && !this.#bypassSafetyChecks) {
+          await this.#safetyFailure(
+            card,
+            "The protective stop was cancelled without a fill.",
+            now,
+            true,
+          );
+        }
       }
       return;
     }
@@ -723,6 +728,7 @@ export class ExecutionService {
     );
     for (const stop of stops) {
       await this.broker.cancelOrder(stop.id);
+      this.#intentionalStopCancellations.add(stop.id);
       let snapshot: T212Order | null = null;
       for (let attempt = 0; attempt < 15; attempt += 1) {
         await delay(1_000);

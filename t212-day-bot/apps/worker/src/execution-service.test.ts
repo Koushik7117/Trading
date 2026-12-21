@@ -388,6 +388,51 @@ describe("execution service", () => {
     );
   });
 
+  it("does not halt the day when canceled stops are intentionally canceled with safety checks bypassed", async () => {
+    const card = makeCard("protected");
+    const stopIntent = {
+      ...makeIntent("stop", "intent-stop", {
+        ticker: "TSLA_US_EQ",
+        side: "sell",
+        quantity: 1,
+        orderKind: "stop",
+        limitPrice: null,
+        stopPrice: 90,
+      }),
+      status: "submitted",
+      broker_order_id: "43",
+    };
+    const canceledStop = {
+      ...stopOrder,
+      status: "CANCELLED",
+    };
+    const haltDay = vi.fn(async () => true);
+    const rpc = makeRpc({
+      getExecutionCards: async () => [card],
+      getExecutionIntents: async () => [stopIntent],
+      getSafetyChecks: async () => false,
+      getOrders: async () => [],
+      haltDay,
+      recordOrder: async () => "order-id",
+    });
+    const broker = {
+      ...makeBroker(),
+      getOrderById: vi.fn(async () => canceledStop),
+    };
+    const service = new ExecutionService(
+      rpc,
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "demo",
+    );
+
+    await service.tick(now);
+
+    expect(haltDay).not.toHaveBeenCalled();
+  });
+
   it("reconciles an unknown submission without resending the non-idempotent order", async () => {
     const card = makeCard("executing");
     const unknownIntent = {
