@@ -173,6 +173,8 @@ function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
     getDayState: async () => [dayState],
     setKillSwitch: async () => true,
     getKillSwitch: async () => false,
+    setSafetyChecks: async () => true,
+    getSafetyChecks: async () => true,
     logEvent: async () => "audit-id",
     getOrders: async () => [],
     getAuditLog: async () => [],
@@ -350,7 +352,7 @@ describe("execution service", () => {
 
     expect(beginExecutionIntent).toHaveBeenCalledWith(
       expect.objectContaining({
-        p_ticker: "TSLA",
+        p_ticker: "TSLA_US_EQ",
         p_quantity: 1,
       }),
     );

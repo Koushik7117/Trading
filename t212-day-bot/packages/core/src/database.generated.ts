@@ -240,18 +240,21 @@ export type Database = {
         Row: {
           singleton: boolean;
           kill_switch: boolean;
+          safety_checks_enabled: boolean;
           owner_email: string | null;
           updated_at: string;
         };
         Insert: {
           singleton?: boolean;
           kill_switch?: boolean;
+          safety_checks_enabled?: boolean;
           owner_email?: string | null;
           updated_at?: string;
         };
         Update: {
           singleton?: boolean;
           kill_switch?: boolean;
+          safety_checks_enabled?: boolean;
           owner_email?: string | null;
           updated_at?: string;
         };
@@ -441,6 +444,14 @@ export type Database = {
         Returns: boolean;
       };
       rpc_get_kill_switch: {
+        Args: Record<never, never>;
+        Returns: boolean;
+      };
+      rpc_set_safety_checks: {
+        Args: { p_enabled: boolean; p_environment: string };
+        Returns: boolean;
+      };
+      rpc_get_safety_checks: {
         Args: Record<never, never>;
         Returns: boolean;
       };

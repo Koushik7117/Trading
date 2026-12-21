@@ -118,6 +118,12 @@ If Phase 6 is already installed, run
 SQL Editor once to grant the authenticated role access to the day-state RPC.
 New installs get this grant from the Phase 6 migration.
 
+To configure execution safety rules, run
+`supabase/migrations/20261221185000_configurable_safety_checks.sql` once in
+the Supabase SQL Editor. It adds the database flag `safety_checks_enabled` and
+defaults it to `false`. Set it back to `true` to restore kill-switch, halted-day,
+soft-loss, trade-limit, and preflight checks.
+
 Set `OWNER_EMAIL` to the exact email used by your Supabase Auth account and
 `VITE_OWNER_EMAIL` in the web environment. Configure the database allow-list
 once with `npm run configure-owner`; this uses the worker-only service-role RPC

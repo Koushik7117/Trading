@@ -36,6 +36,7 @@ type ExecutionRpc = Pick<
   | "getExecutionCards"
   | "getExecutionIntents"
   | "getKillSwitch"
+  | "getSafetyChecks"
   | "getOrders"
   | "haltDay"
   | "logEvent"
@@ -65,6 +66,7 @@ type QuoteProvider = Pick<PackBridge, "marketClock" | "quote">;
 
 export class ExecutionService {
   #running = false;
+  #bypassSafetyChecks = false;
   readonly #cancelRequested = new Map<string, number>();
   readonly #alertedErrors = new Set<string>();
   readonly #unknownHandled = new Set<string>();
@@ -85,6 +87,8 @@ export class ExecutionService {
     }
     this.#running = true;
     try {
+      this.#bypassSafetyChecks =
+        !(await this.rpc.getSafetyChecks());
       const cards = await this.rpc.getExecutionCards(this.environment);
       const intents = await this.rpc.getExecutionIntents();
       const intentsByCard = groupIntents(intents);
@@ -107,6 +111,10 @@ export class ExecutionService {
         if (card.status === "executing") {
           const intent = findIntent(cardIntents, "entry", "exit");
           if (intent === null) {
+            if (this.#bypassSafetyChecks) {
+              await this.#executeClaimed(card, now);
+              continue;
+            }
             await this.#failClosed(
               card,
               "An executing card has no durable order intent.",
@@ -209,7 +217,7 @@ export class ExecutionService {
     const intentRows = await this.rpc.beginExecutionIntent({
       p_card_id: card.id,
       p_order_type: card.side === "buy" ? "entry" : "exit",
-      p_ticker: card.ticker,
+      p_ticker: this.broker.toT212Ticker(card.ticker),
       p_side: card.side,
       p_quantity: card.quantity,
       p_order_kind: kind,
@@ -244,7 +252,48 @@ export class ExecutionService {
     await this.#processOrder(card, submitted, order, now);
   }
 
+  async #executeClaimed(card: TradeCardRow, now: Date): Promise<void> {
+    const kind = card.side === "buy" ? card.entry_type : "market";
+    const intentRows = await this.rpc.beginExecutionIntent({
+      p_card_id: card.id,
+      p_order_type: card.side === "buy" ? "entry" : "exit",
+      p_ticker: this.broker.toT212Ticker(card.ticker),
+      p_side: card.side,
+      p_quantity: card.quantity,
+      p_order_kind: kind,
+      p_limit_price: kind === "limit" ? card.limit_price : null,
+      p_stop_price: null,
+    });
+    const intent = intentRows[0];
+    if (intent === undefined) {
+      throw new Error(`Intent RPC returned no intent for card ${card.id}.`);
+    }
+    const ticker = this.broker.toT212Ticker(intent.ticker);
+    const quantity =
+      intent.side === "sell" ? -intent.quantity : intent.quantity;
+    let order: T212Order;
+    try {
+      order =
+        kind === "limit"
+          ? await this.broker.placeLimitOrder({
+              ticker,
+              quantity,
+              limitPrice: requiredPositive(intent.limit_price, "limit price"),
+              timeValidity: "DAY",
+            })
+          : await this.broker.placeMarketOrder({ ticker, quantity });
+    } catch (error) {
+      await this.#handleSubmissionError(card, intent, error, now);
+      return;
+    }
+    const submitted = await this.#markSubmitted(intent, order.id);
+    await this.#processOrder(card, submitted, order, now);
+  }
+
   async #preflight(card: TradeCardRow, now: Date): Promise<string | null> {
+    if (this.#bypassSafetyChecks) {
+      return null;
+    }
     const expiresAt =
       card.expires_at === null ? Number.NaN : Date.parse(card.expires_at);
     if (!Number.isFinite(expiresAt) || expiresAt <= now.getTime()) {
@@ -608,7 +657,7 @@ export class ExecutionService {
       const intentRows = await this.rpc.beginExecutionIntent({
         p_card_id: card.id,
         p_order_type: "stop",
-        p_ticker: card.ticker,
+        p_ticker: ticker,
         p_side: "sell",
         p_quantity: quantity,
         p_order_kind: "stop",

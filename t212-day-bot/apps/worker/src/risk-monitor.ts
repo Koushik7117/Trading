@@ -26,6 +26,7 @@ type RiskRpc = Pick<
   | "haltDay"
   | "initializeDayState"
   | "logEvent"
+  | "getSafetyChecks"
   | "syncDashboardPositions"
   | "updateDailyRisk"
 >;
@@ -61,6 +62,7 @@ export class RiskMonitor {
     }
     this.#running = true;
     try {
+      const safetyChecksEnabled = await this.rpc.getSafetyChecks();
       const nowNewYork = formatNewYorkTime(now);
       const clock = await this.pack.marketClock(nowNewYork, process.cwd());
       const tradeDate = clock.date;
@@ -122,7 +124,11 @@ export class RiskMonitor {
             `Daily state initialization failed for ${tradeDate}.`,
           );
         }
-        if (clock.open && nowNewYork.slice(11, 16) > "09:30") {
+        if (
+          safetyChecksEnabled &&
+          clock.open &&
+          nowNewYork.slice(11, 16) > "09:30"
+        ) {
           await this.rpc.haltDay(
             tradeDate,
             this.environment,
@@ -153,8 +159,10 @@ export class RiskMonitor {
         this.config.risk.dailyLossLimitGbp,
         this.config.risk.softLimitPct,
       );
-      const hardLimitReached = riskStatus.hardLimitReached;
-      const softLimitReached = riskStatus.softLimitReached;
+      const hardLimitReached =
+        safetyChecksEnabled && riskStatus.hardLimitReached;
+      const softLimitReached =
+        safetyChecksEnabled && riskStatus.softLimitReached;
 
       await this.rpc.updateDailyRisk({
         p_trade_date: tradeDate,

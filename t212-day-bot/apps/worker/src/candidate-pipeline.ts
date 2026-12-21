@@ -90,6 +90,7 @@ interface PipelineInputs {
   clock: MarketClock;
   watchlist: string[];
   killSwitch: boolean;
+  safetyChecksEnabled?: boolean;
   dayState: DayStateRow | null;
   currentPnlGbp: number | null;
   entryOrdersToday: number;
@@ -666,7 +667,18 @@ export class CandidatePipeline {
     if (this.options.rpc === undefined) {
       throw new Error("Live candidate scans require the Supabase RPC client.");
     }
-    if (!clock.calendar_known || !clock.open) {
+    const [watchlistRows, killSwitch, dayRows, orders, safetyChecksEnabled] =
+      await Promise.all([
+        this.options.rpc.getWatchlist(),
+        this.options.rpc.getKillSwitch(),
+        this.options.rpc.getDayState(clock.date, this.options.environment),
+        this.options.rpc.getOrders(null, 500, this.options.environment),
+        this.options.rpc.getSafetyChecks(),
+      ]);
+    if (
+      (!clock.calendar_known || !clock.open) &&
+      safetyChecksEnabled
+    ) {
       return {
         nowNewYork,
         clock,
@@ -681,15 +693,9 @@ export class CandidatePipeline {
         positionPrices: {},
         fxRate: 1,
         offline: false,
+        safetyChecksEnabled,
       };
     }
-
-    const [watchlistRows, killSwitch, dayRows, orders] = await Promise.all([
-      this.options.rpc.getWatchlist(),
-      this.options.rpc.getKillSwitch(),
-      this.options.rpc.getDayState(clock.date, this.options.environment),
-      this.options.rpc.getOrders(null, 500, this.options.environment),
-    ]);
     if (dayRows.length > 1) {
       throw new Error(
         `Supabase returned multiple day-state rows for ${clock.date}.`,
@@ -729,6 +735,7 @@ export class CandidatePipeline {
       positionPrices: {},
       fxRate: 1,
       offline: false,
+      safetyChecksEnabled,
     };
   }
 
@@ -833,6 +840,9 @@ export class CandidatePipeline {
   }
 
   #gateReason(clock: MarketClock, inputs: PipelineInputs): string | null {
+    if (inputs.safetyChecksEnabled === false) {
+      return null;
+    }
     if (!clock.calendar_known) {
       return "The NYSE calendar is unknown for this date; failing closed.";
     }

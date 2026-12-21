@@ -130,6 +130,11 @@ export interface BotRpcApi {
     environment: TradingEnvironment,
   ): Promise<boolean>;
   getKillSwitch(): Promise<boolean>;
+  setSafetyChecks(
+    enabled: boolean,
+    environment: TradingEnvironment,
+  ): Promise<boolean>;
+  getSafetyChecks(): Promise<boolean>;
   logEvent(
     eventType: string,
     environment: TradingEnvironment,
@@ -287,6 +292,15 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
         }),
       ),
     getKillSwitch: () => unwrapRpc(client.rpc("rpc_get_kill_switch")),
+    setSafetyChecks: (enabled, environment) =>
+      unwrapRpc(
+        client.rpc("rpc_set_safety_checks", {
+          p_enabled: enabled,
+          p_environment: environment,
+        }),
+      ),
+    getSafetyChecks: () =>
+      unwrapRpc(client.rpc("rpc_get_safety_checks")),
     logEvent: (eventType, environment, cardId, details) =>
       unwrapRpc(
         client.rpc("rpc_log_event", {

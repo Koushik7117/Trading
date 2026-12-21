@@ -160,6 +160,7 @@ describe("dashboard position snapshots", () => {
       getExecutionCards: async () => [],
       getExecutionIntents: async () => [],
       getOrders: async () => [],
+      getSafetyChecks: async () => true,
       haltDay: async () => true,
       initializeDayState: async () => [state],
       logEvent: async () => "audit-id",
