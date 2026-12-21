@@ -209,7 +209,7 @@ export class ExecutionService {
     const intentRows = await this.rpc.beginExecutionIntent({
       p_card_id: card.id,
       p_order_type: card.side === "buy" ? "entry" : "exit",
-      p_ticker: this.broker.toT212Ticker(card.ticker),
+      p_ticker: card.ticker,
       p_side: card.side,
       p_quantity: card.quantity,
       p_order_kind: kind,
@@ -223,7 +223,7 @@ export class ExecutionService {
 
     let order: T212Order;
     try {
-      const ticker = intent.ticker;
+      const ticker = this.broker.toT212Ticker(intent.ticker);
       const quantity =
         intent.side === "sell" ? -intent.quantity : intent.quantity;
       order =
@@ -496,7 +496,11 @@ export class ExecutionService {
       const quantity = filledQuantity(order, intent.quantity);
       let fillPrice: number;
       try {
-        fillPrice = await this.#fillPrice(order, intent.ticker, quantity);
+        fillPrice = await this.#fillPrice(
+          order,
+          this.broker.toT212Ticker(intent.ticker),
+          quantity,
+        );
       } catch (error) {
         await this.#safetyFailure(
           card,
@@ -604,7 +608,7 @@ export class ExecutionService {
       const intentRows = await this.rpc.beginExecutionIntent({
         p_card_id: card.id,
         p_order_type: "stop",
-        p_ticker: ticker,
+        p_ticker: card.ticker,
         p_side: "sell",
         p_quantity: quantity,
         p_order_kind: "stop",
@@ -945,7 +949,8 @@ export class ExecutionService {
     quantity: number,
     averagePrice: number,
   ): Promise<void> {
-    const history = await this.broker.getOrderHistory(intent.ticker, 50);
+    const ticker = this.broker.toT212Ticker(intent.ticker);
+    const history = await this.broker.getOrderHistory(ticker, 50);
     const fills = history.filter(
       (item) => item.order.id === order.id && item.fill !== null,
     );
@@ -976,9 +981,10 @@ export class ExecutionService {
     intent: ExecutionIntentRow,
     now: Date,
   ): Promise<T212Order[]> {
+    const ticker = this.broker.toT212Ticker(intent.ticker);
     const [pending, history] = await Promise.all([
       this.broker.getPendingOrders(),
-      this.broker.getOrderHistory(intent.ticker, 50),
+      this.broker.getOrderHistory(ticker, 50),
     ]);
     const candidates = [...pending, ...history.map((item) => item.order)];
     const earliest = Date.parse(intent.created_at) - 30_000;
@@ -994,7 +1000,7 @@ export class ExecutionService {
         !Number.isFinite(createdAt) ||
         createdAt < earliest ||
         createdAt > latest ||
-        order.ticker.toUpperCase() !== intent.ticker.toUpperCase() ||
+        order.ticker.toUpperCase() !== ticker.toUpperCase() ||
         order.side.toLowerCase() !== intent.side ||
         Math.abs(order.quantity) !== intent.quantity ||
         !order.type.toUpperCase().includes(expectedType) ||
@@ -1022,7 +1028,10 @@ export class ExecutionService {
       if (!(error instanceof T212ApiError && error.status === 404)) {
         throw error;
       }
-      const history = await this.broker.getOrderHistory(intent.ticker, 50);
+      const history = await this.broker.getOrderHistory(
+        this.broker.toT212Ticker(intent.ticker),
+        50,
+      );
       const item = history.find((entry) => entry.order.id === id);
       if (item === undefined) {
         throw new Error(

@@ -291,27 +291,28 @@ describe("execution service", () => {
     const recordOrder = vi.fn(async () => "order-id");
     const placeLimitOrder = vi.fn(async () => entryOrder);
     const placeStopOrder = vi.fn(async () => stopOrder);
+    const beginExecutionIntent = vi.fn(async (args) => {
+      const intent = makeIntent(
+        args.p_order_type,
+        `intent-${args.p_order_type}`,
+        {
+          ticker: args.p_ticker,
+          side: args.p_side,
+          quantity: args.p_quantity,
+          orderKind: args.p_order_kind,
+          limitPrice: args.p_limit_price,
+          stopPrice: args.p_stop_price,
+        },
+      );
+      intents.push(intent);
+      return [intent];
+    });
     const rpc = makeRpc({
       getExecutionCards: async () => [card],
       claimApprovedCard: async () => [{ ...card, status: "executing" }],
       getExecutionIntents: async (id = null) =>
         intents.filter((intent) => id === null || intent.card_id === id),
-      beginExecutionIntent: async (args) => {
-        const intent = makeIntent(
-          args.p_order_type,
-          `intent-${args.p_order_type}`,
-          {
-            ticker: args.p_ticker,
-            side: args.p_side,
-            quantity: args.p_quantity,
-            orderKind: args.p_order_kind,
-            limitPrice: args.p_limit_price,
-            stopPrice: args.p_stop_price,
-          },
-        );
-        intents.push(intent);
-        return [intent];
-      },
+      beginExecutionIntent,
       updateExecutionIntent: async (args) => {
         const index = intents.findIndex(
           (intent) => intent.id === args.p_intent_id,
@@ -347,6 +348,12 @@ describe("execution service", () => {
 
     await service.tick(now);
 
+    expect(beginExecutionIntent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        p_ticker: "TSLA",
+        p_quantity: 1,
+      }),
+    );
     expect(placeLimitOrder).toHaveBeenCalledWith({
       ticker: "TSLA_US_EQ",
       quantity: 1,
