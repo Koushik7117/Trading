@@ -10,6 +10,7 @@ const logger = createLogger();
 export class CycleScheduler {
   #task: ScheduledTask | undefined;
   #running = false;
+  #cycleRunning = false;
   #lastRunMinute: string | undefined;
 
   constructor(
@@ -38,7 +39,7 @@ export class CycleScheduler {
       },
       { timezone: this.config.scan.tradingWindow.timeZone },
     );
-    void this.#runMinute().catch((error: unknown) => {
+    void this.#runMinute(new Date(), true).catch((error: unknown) => {
       logger.error(
         { error: error instanceof Error ? error.message : String(error) },
         "Initial worker task failed",
@@ -82,13 +83,66 @@ export class CycleScheduler {
     }
   }
 
-  async #runMinute(date = new Date()): Promise<void> {
-    await this.hooks.maintenance?.();
-    const result = await this.tick(date);
-    if (result !== null) {
-      await this.hooks.onCycle?.(result);
+  async runImmediately(date = new Date()): Promise<PipelineResult | null> {
+    const nowNewYork = formatNewYorkTime(date);
+    if (!isWithinTradingWindow(nowNewYork, this.config)) {
+      return null;
+    }
+    if (this.#lastRunMinute === nowNewYork) {
+      return null;
+    }
+    if (this.#running) {
+      logger.warn({ nowNewYork }, "Overlapping scan cycle prevented");
+      return null;
+    }
+
+    this.#running = true;
+    this.#lastRunMinute = nowNewYork;
+    try {
+      return await this.pipeline.runCycle(nowNewYork);
+    } finally {
+      this.#running = false;
     }
   }
+
+  async #runMinute(date = new Date(), startup = false): Promise<void> {
+    if (this.#cycleRunning) {
+      logger.warn("Scheduled worker cycle skipped while another cycle is running");
+      return;
+    }
+    this.#cycleRunning = true;
+    try {
+      await this.hooks.maintenance?.();
+      const result = startup
+        ? await this.runImmediately(date)
+        : await this.tick(date);
+      if (result !== null) {
+        await this.hooks.onCycle?.(result);
+      }
+    } finally {
+      this.#cycleRunning = false;
+    }
+  }
+}
+
+export function isWithinTradingWindow(
+  nowNewYork: string,
+  config: BotConfig,
+): boolean {
+  const date = nowNewYork.slice(0, 10);
+  const time = nowNewYork.slice(11, 16);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    return false;
+  }
+  const toMinutes = (hhmm: string): number => {
+    const [hour, minute] = hhmm.split(":").map(Number);
+    return (hour ?? 0) * 60 + (minute ?? 0);
+  };
+  const minute = toMinutes(time);
+  return (
+    minute >= toMinutes(config.scan.tradingWindow.start) &&
+    minute <= toMinutes(config.scan.tradingWindow.end)
+  );
 }
 
 export function isScheduledMinute(

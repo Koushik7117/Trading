@@ -62,11 +62,17 @@ export class EmailNotifier implements Notifier {
     const user = requiredEnvironmentValue(environment, "SMTP_USER");
     const pass = requiredEnvironmentValue(environment, "SMTP_PASS");
     const ownerEmail = requiredEnvironmentValue(environment, "OWNER_EMAIL");
+    const rejectUnauthorized =
+      environment.SMTP_TLS_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false";
     const transport = nodemailer.createTransport({
       host,
       port,
       secure: port === 465,
       auth: { user, pass },
+      tls: { rejectUnauthorized },
+      connectionTimeout: 15_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 15_000,
     });
     return new EmailNotifier(from, ownerEmail, {
       sendMail: (message) => transport.sendMail(message),
