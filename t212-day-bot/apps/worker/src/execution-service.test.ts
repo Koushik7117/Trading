@@ -6,7 +6,7 @@ import type {
   OrderRow,
   TradeCardRow,
 } from "@t212/core";
-import type { T212Order, T212Position } from "@t212/t212";
+import type { T212HistoricalOrder, T212Order, T212Position } from "@t212/t212";
 import { describe, expect, it, vi } from "vitest";
 import { CandidateCardService, fingerprintOrder } from "./card-service.js";
 import { ExecutionService } from "./execution-service.js";
@@ -299,6 +299,151 @@ describe("execution service", () => {
     expect(broker.placeLimitOrder).not.toHaveBeenCalled();
     expect(broker.placeMarketOrder).not.toHaveBeenCalled();
     expect(broker.placeStopOrder).not.toHaveBeenCalled();
+  });
+
+  it("reconciles an exit from real fill quantities and ignores zero fills", async () => {
+    const card = {
+      ...makeCard("executing"),
+      side: "sell",
+      entry_type: "market",
+    };
+    const intent = {
+      ...makeIntent("exit", "intent-exit", {
+        ticker: "TSLA_US_EQ",
+        side: "sell",
+        quantity: 1,
+        orderKind: "market",
+        limitPrice: null,
+        stopPrice: null,
+      }),
+      status: "submitted",
+      broker_order_id: "44",
+    };
+    const exitOrder: T212Order = {
+      ...entryOrder,
+      id: 44,
+      side: "SELL",
+      quantity: -1,
+      filledQuantity: -1,
+      filledValue: null,
+      type: "MARKET",
+    };
+    const history: T212HistoricalOrder[] = [
+      {
+        order: exitOrder,
+        fill: { id: 1, filledAt: now.toISOString(), price: 110, quantity: 0.4 },
+      },
+      {
+        order: exitOrder,
+        fill: { id: 2, filledAt: now.toISOString(), price: 120, quantity: 0.6 },
+      },
+      {
+        order: exitOrder,
+        fill: { id: 3, filledAt: now.toISOString(), price: 130, quantity: 0 },
+      },
+    ];
+    const recordOrder = vi.fn(async () => "order-id");
+    const logEvent = vi.fn<BotRpcApi["logEvent"]>(async () => "audit-id");
+    const broker = {
+      ...makeBroker(),
+      getOrderById: vi.fn(async () => exitOrder),
+      getOrderHistory: vi.fn(async () => history),
+    };
+    const service = new ExecutionService(
+      makeRpc({
+        getExecutionCards: async () => [card],
+        getExecutionIntents: async () => [intent],
+        recordOrder,
+        logEvent,
+      }),
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "demo",
+    );
+
+    await service.tick(now);
+
+    expect(recordOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        p_order_type: "exit",
+        p_status: "filled",
+        p_quantity: 1,
+        p_fill_price: 116,
+      }),
+    );
+    const fillEvents = logEvent.mock.calls.filter(
+      ([event]) => event === "order.fill",
+    );
+    expect(fillEvents).toHaveLength(2);
+    expect(fillEvents.map(([, , , details]) => details)).toEqual([
+      expect.objectContaining({ fill_id: 1, quantity: 0.4 }),
+      expect.objectContaining({ fill_id: 2, quantity: 0.6 }),
+    ]);
+    expect(broker.placeMarketOrder).not.toHaveBeenCalled();
+  });
+
+  it("does not record an exit fill when history has only zero-quantity fills", async () => {
+    const card = {
+      ...makeCard("executing"),
+      side: "sell",
+      entry_type: "market",
+    };
+    const intent = {
+      ...makeIntent("exit", "intent-exit", {
+        ticker: "TSLA_US_EQ",
+        side: "sell",
+        quantity: 1,
+        orderKind: "market",
+        limitPrice: null,
+        stopPrice: null,
+      }),
+      status: "submitted",
+      broker_order_id: "44",
+    };
+    const exitOrder: T212Order = {
+      ...entryOrder,
+      id: 44,
+      side: "SELL",
+      quantity: -1,
+      filledQuantity: -1,
+      filledValue: null,
+      type: "MARKET",
+    };
+    const history: T212HistoricalOrder[] = [
+      {
+        order: exitOrder,
+        fill: { id: 1, filledAt: now.toISOString(), price: 110, quantity: 0 },
+      },
+    ];
+    const recordOrder = vi.fn(async () => "order-id");
+    const haltDay = vi.fn(async () => true);
+    const broker = {
+      ...makeBroker(),
+      getOrderById: vi.fn(async () => exitOrder),
+      getOrderHistory: vi.fn(async () => history),
+    };
+    const service = new ExecutionService(
+      makeRpc({
+        getExecutionCards: async () => [card],
+        getExecutionIntents: async () => [intent],
+        recordOrder,
+        haltDay,
+      }),
+      broker,
+      makePack(),
+      cardActions,
+      config,
+      "demo",
+    );
+
+    await expect(service.tick(now)).rejects.toThrow(
+      "did not provide a confirmed fill price",
+    );
+    expect(recordOrder).not.toHaveBeenCalled();
+    expect(haltDay).toHaveBeenCalled();
+    expect(broker.placeMarketOrder).not.toHaveBeenCalled();
   });
 
   it("blocks live entries above the configured first-week share cap", async () => {

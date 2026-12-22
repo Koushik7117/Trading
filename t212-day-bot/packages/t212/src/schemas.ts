@@ -100,14 +100,28 @@ export const historicalOrderSchema = z
         filledAt: z.string(),
         id: z.number().int(),
         price: z.number().positive(),
-        quantity: z.number().positive(),
+        quantity: z.number(),
       })
       .passthrough()
       .nullable()
       .optional(),
     order: orderSchema,
   })
-  .passthrough();
+  .passthrough()
+  .superRefine((item, context) => {
+    if (item.fill && item.fill.quantity < 0 && item.order.side !== "SELL") {
+      context.addIssue({
+        code: "custom",
+        path: ["fill", "quantity"],
+        message: "A negative fill quantity requires a sell order.",
+      });
+    }
+  })
+  .transform((item) =>
+    item.fill && item.fill.quantity < 0
+      ? { ...item, fill: { ...item.fill, quantity: -item.fill.quantity } }
+      : item,
+  );
 
 export const marketOrderRequestSchema = z
   .object({

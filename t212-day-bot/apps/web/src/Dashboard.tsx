@@ -13,6 +13,7 @@ import ConfigPage, { Help, WorkerBadge } from "./ConfigPage.js";
 import { useWorkerControl } from "./control.js";
 import { browserApi } from "./supabase.js";
 import { addWatchlistTicker } from "./watchlist.js";
+import { getPositionPlan } from "./position-plan.js";
 
 type DashboardPage = "approvals" | "today" | "watchlist" | "config" | "audit";
 type AuthState =
@@ -540,7 +541,7 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
   );
 }
 
-function TodayPage({
+export function TodayPage({
   dailyLimit,
   data,
   now,
@@ -621,36 +622,81 @@ function TodayPage({
         {data.positions.length === 0 ? (
           <EmptyState message="No open positions in the latest broker snapshot." />
         ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Ticker</th>
-                  <th>Shares</th>
-                  <th>Available</th>
-                  <th>Current price</th>
-                  <th>Unrealized P&L</th>
-                  <th>Snapshot</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.positions.map((position) => (
-                  <tr key={position.instrument_ticker}>
-                    <td>{displayTicker(position.ticker)}</td>
-                    <td>{formatQuantity(position.quantity)}</td>
-                    <td>{formatQuantity(position.quantity_available)}</td>
-                    <td>
-                      {formatMoney(position.current_price, position.currency)}
-                    </td>
-                    <td>
-                      {formatMoney(position.unrealized_pnl, position.currency)}
-                    </td>
-                    <td>{formatLondonTime(Date.parse(position.as_of))}</td>
+          <>
+            <p className="muted">
+              Plan values require one matching filled entry for the entire
+              position. Stop and maximum loss are from the original card, not
+              proof of protection; maximum loss may differ after a partial fill.
+              Target profit is an estimate based on the fill and snapshot
+              GBP/USD rate, which may be delayed, excluding fees and future FX
+              changes; it is not guaranteed.
+            </p>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th>Shares</th>
+                    <th>Available</th>
+                    <th>Current price</th>
+                    <th>Limit price</th>
+                    <th>Fill price</th>
+                    <th>Stop price (plan)</th>
+                    <th>Target price</th>
+                    <th>Max loss (plan)</th>
+                    <th>Target profit (£ est.)</th>
+                    <th>Target profit (%)</th>
+                    <th>Unrealized P&L</th>
+                    <th>Snapshot</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {data.positions.map((position) => {
+                    const plan = getPositionPlan(
+                      position,
+                      data.cards,
+                      data.orders,
+                    );
+                    return (
+                      <tr key={position.instrument_ticker}>
+                        <td>{displayTicker(position.ticker)}</td>
+                        <td>{formatQuantity(position.quantity)}</td>
+                        <td>{formatQuantity(position.quantity_available)}</td>
+                        <td>
+                          {formatMoney(
+                            position.current_price,
+                            position.currency,
+                          )}
+                        </td>
+                        <td>{formatPlanPrice(plan?.limitPrice)}</td>
+                        <td>{formatPlanPrice(plan?.fillPrice)}</td>
+                        <td>{formatPlanPrice(plan?.stopPrice)}</td>
+                        <td>{formatPlanPrice(plan?.targetPrice)}</td>
+                        <td>{plan ? formatGbp(plan.maxLossGbp) : "—"}</td>
+                        <td>
+                          {plan?.targetProfitGbp == null
+                            ? "—"
+                            : formatGbp(plan.targetProfitGbp)}
+                        </td>
+                        <td>
+                          {plan?.targetProfitPct == null
+                            ? "—"
+                            : `${plan.targetProfitPct.toFixed(2)}%`}
+                        </td>
+                        <td>
+                          {formatMoney(
+                            position.unrealized_pnl,
+                            position.currency,
+                          )}
+                        </td>
+                        <td>{formatLondonTime(Date.parse(position.as_of))}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
@@ -1067,6 +1113,17 @@ function formatCountdown(seconds: number): string {
 
 function formatUsd(value: number): string {
   return `$${value.toFixed(2)}`;
+}
+
+function formatPlanPrice(value: number | null | undefined): string {
+  return value == null
+    ? "—"
+    : new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 8,
+      }).format(value);
 }
 
 function formatGbp(value: number): string {

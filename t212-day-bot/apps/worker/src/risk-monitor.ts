@@ -98,6 +98,7 @@ export class RiskMonitor {
             current_price: position.currentPrice,
             average_price: position.averagePricePaid,
             unrealized_pnl: position.walletImpact.unrealizedProfitLoss,
+            gbp_usd: gbpUsd,
             currency:
               position.instrument.currency ??
               position.walletImpact.currency ??

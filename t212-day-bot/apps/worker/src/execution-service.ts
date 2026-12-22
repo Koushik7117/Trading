@@ -1000,7 +1000,10 @@ export class ExecutionService {
     }
     const history = await this.broker.getOrderHistory(ticker, 50);
     const fills = history.filter(
-      (item) => item.order.id === order.id && item.fill !== null,
+      (item) =>
+        item.order.id === order.id &&
+        item.fill != null &&
+        item.fill.quantity > 0,
     );
     const totalQuantity = fills.reduce(
       (total, item) => total + (item.fill?.quantity ?? 0),
@@ -1030,7 +1033,10 @@ export class ExecutionService {
     const ticker = this.broker.toT212Ticker(intent.ticker);
     const history = await this.broker.getOrderHistory(ticker, 50);
     const fills = history.filter(
-      (item) => item.order.id === order.id && item.fill !== null,
+      (item) =>
+        item.order.id === order.id &&
+        item.fill != null &&
+        item.fill.quantity > 0,
     );
     if (fills.length === 0) {
       await this.rpc.logEvent("order.fill", this.environment, card.id, {

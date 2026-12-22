@@ -230,6 +230,60 @@ describe("Trading212Client", () => {
     ]);
   });
 
+  it("normalizes signed sell fills and accepts zero-quantity history records", async () => {
+    const fill = {
+      filledAt: "2026-01-15T10:06:00Z",
+      id: 501,
+      price: 175.1,
+    };
+    const sellOrder = {
+      ...readFixture("order-by-id.json"),
+      quantity: -1,
+      side: "SELL",
+      status: "FILLED",
+    };
+    server.use(
+      http.get(`${demoApi}/equity/history/orders`, () =>
+        HttpResponse.json({
+          items: [
+            { order: sellOrder, fill: { ...fill, quantity: -1 } },
+            { order: sellOrder, fill: { ...fill, id: 502, quantity: 0 } },
+          ],
+          nextPagePath: null,
+        }),
+      ),
+    );
+
+    const history = await makeClient().getOrderHistory("AAPL_US_EQ");
+    expect(history.map((item) => item.fill?.quantity)).toEqual([1, 0]);
+    expect(history[0]?.order.quantity).toBe(-1);
+  });
+
+  it("rejects a negative fill quantity for a buy order", async () => {
+    server.use(
+      http.get(`${demoApi}/equity/history/orders`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              order: readFixture("order-by-id.json"),
+              fill: {
+                filledAt: "2026-01-15T10:06:00Z",
+                id: 501,
+                price: 175.1,
+                quantity: -1,
+              },
+            },
+          ],
+          nextPagePath: null,
+        }),
+      ),
+    );
+
+    await expect(makeClient().getOrderHistory("AAPL_US_EQ")).rejects.toThrow(
+      "A negative fill quantity requires a sell order.",
+    );
+  });
+
   it("does not retry non-idempotent order submissions after rate limiting", async () => {
     let requests = 0;
     server.use(

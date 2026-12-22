@@ -281,6 +281,7 @@ describe("dashboard position snapshots", () => {
           current_price: 100,
           average_price: 100,
           currency: "USD",
+          gbp_usd: 1.25,
         }),
         expect.objectContaining({
           ticker: "VUSA_GB_EQ",

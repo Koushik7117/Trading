@@ -101,6 +101,7 @@ export type PositionSnapshotRow = {
   unrealized_pnl: number;
   currency: string;
   as_of: string;
+  gbp_usd: number | null;
 };
 
 export type SupportedTickerRow = {

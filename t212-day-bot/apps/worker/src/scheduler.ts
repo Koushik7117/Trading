@@ -10,7 +10,8 @@ const logger = createLogger();
 export class CycleScheduler {
   #task: ScheduledTask | undefined;
   #running = false;
-  #cycleRunning = false;
+  #maintenanceRunning = false;
+  #scanCycleRunning = false;
   #lastRunMinute: string | undefined;
 
   constructor(
@@ -57,7 +58,7 @@ export class CycleScheduler {
   }
 
   get busy(): boolean {
-    return this.#cycleRunning;
+    return this.#maintenanceRunning || this.#scanCycleRunning;
   }
 
   stop(): void {
@@ -110,13 +111,36 @@ export class CycleScheduler {
   }
 
   async #runMinute(date = new Date(), startup = false): Promise<void> {
-    if (this.#cycleRunning) {
-      logger.warn("Scheduled worker cycle skipped while another cycle is running");
+    if (this.#maintenanceRunning) {
+      logger.warn(
+        "Scheduled maintenance skipped while another maintenance cycle is running",
+      );
       return;
     }
-    this.#cycleRunning = true;
+    this.#maintenanceRunning = true;
     try {
       await this.hooks.maintenance?.();
+    } finally {
+      this.#maintenanceRunning = false;
+    }
+
+    const nowNewYork = formatNewYorkTime(date);
+    if (
+      !(startup
+        ? isWithinTradingWindow(nowNewYork, this.config)
+        : isScheduledMinute(nowNewYork, this.config))
+    ) {
+      return;
+    }
+    if (this.#scanCycleRunning) {
+      logger.warn(
+        { nowNewYork },
+        "Scheduled scan skipped while another scan is running",
+      );
+      return;
+    }
+    this.#scanCycleRunning = true;
+    try {
       const result = startup
         ? await this.runImmediately(date)
         : await this.tick(date);
@@ -124,7 +148,7 @@ export class CycleScheduler {
         await this.hooks.onCycle?.(result);
       }
     } finally {
-      this.#cycleRunning = false;
+      this.#scanCycleRunning = false;
     }
   }
 }

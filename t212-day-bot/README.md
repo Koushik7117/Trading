@@ -61,6 +61,9 @@ produces candidate proposals. In the live worker, proposals become approval
 cards; orders are handled only by the Phase 5 executor after approval.
 The Config tab's recent worker log shows the ticker, setup, stage, and error
 message when a candidate processing step fails.
+Scheduled maintenance continues during a scan. Scans never overlap, including
+while their results are being processed; if a scan is still running at the next
+scheduled scan time, that scan is skipped with a warning.
 
 To exercise the full fixture pipeline without Supabase, broker credentials, or
 network access:
@@ -139,6 +142,11 @@ For record purging and the Config page's safety-checks toggle, run
 `supabase/migrations/20261222090000_purge_and_owner_safety_read.sql` once in
 the Supabase SQL Editor.
 
+For estimated target profit in the positions table, run
+`supabase/migrations/20261222210000_dashboard_position_fx.sql` once in the
+Supabase SQL Editor, then rebuild and restart the worker. Until the migration
+and a new position snapshot are available, the GBP estimate is unavailable.
+
 Set `OWNER_EMAIL` to the exact email used by your Supabase Auth account and
 `VITE_OWNER_EMAIL` in the web environment. Configure the database allow-list
 once with `npm run configure-owner`; this uses the worker-only service-role RPC
@@ -192,7 +200,9 @@ automatically retried: a durable execution intent is stored first, and
 uncertain submissions halt the day and require reconciliation rather than a
 blind resend. Approved entries are polled at one-second-or-slower intervals;
 unfilled entry and exit orders are cancelled at `order.executionTimeoutSeconds`;
-protective stops are not subject to that timeout. The worker immediately
+protective stops are not subject to that timeout. Historical sell fills with
+negative quantities are normalized for reconciliation; zero-quantity records
+are not treated as fills. The worker immediately
 attempts a protective stop for the confirmed entry quantity. If preparation
 fails, it alerts and retries preparation no sooner than 30 seconds later while
 the worker remains running. A restart resets that retry delay. Uncertain broker
@@ -230,8 +240,15 @@ Sign in with the configured Supabase Auth owner account. It reads and changes
 application state only through owner-checked RPC functions. The environment
 banner is green for demo and red for live. Today shows the risk monitor's latest
 broker-position snapshot, daily P&L, recorded orders, scan status, and recent
-skipped/blocked candidates. Watchlist additions are limited to symbols in the
-Trading 212 US-equity instrument list last synced by the worker.
+skipped/blocked candidates. Position plan details are shown only when one
+filled entry matches the position quantity and average price (within one cent),
+and the position snapshot is at or after the recorded fill. Unmatched or
+ambiguous details are unavailable. The stop and maximum loss are planned
+values, not confirmation of an active stop; maximum loss is for the original
+card and may differ after a partial fill. Estimated target profit uses the recorded fill, position
+quantity, and the potentially delayed snapshot GBP/USD rate, without fees or
+future FX changes; it is not guaranteed. Watchlist additions are limited to
+symbols in the Trading 212 US-equity instrument list last synced by the worker.
 The Watchlist tab shows active tickers as cards; the red cross disables a ticker
 without deleting it. Re-enable it from **Disabled symbols** or by adding it
 again. The watchlist is shared between environments, while supported-symbol
