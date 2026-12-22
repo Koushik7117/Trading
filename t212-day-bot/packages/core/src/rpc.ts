@@ -31,9 +31,98 @@ export class SupabaseRpcError extends Error {
     readonly code: string,
     message: string,
   ) {
-    super(`Supabase RPC failed (${code}): ${message}`);
+    super(`Supabase RPC failed${code ? ` (${code})` : ""}: ${message}`);
     this.name = "SupabaseRpcError";
   }
+}
+
+const retryableWorkerReads = new Set([
+  "rpc_get_watchlist",
+  "rpc_get_execution_cards",
+  "rpc_get_execution_intents",
+  "rpc_get_day_state_for_environment",
+  "rpc_get_orders",
+  "rpc_get_orders_for_environment",
+  "rpc_get_kill_switch",
+  "rpc_get_safety_checks",
+]);
+const workerRpcTimeoutMs = 5_000;
+const workerReadRetryDelaysMs = [250, 750];
+
+function workerRpcFetch(supabaseUrl: string): typeof fetch {
+  const origin = new URL(supabaseUrl).origin;
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    const rpc =
+      url.origin === origin && method === "POST"
+        ? /\/rest\/v1\/rpc\/(rpc_[a-z0-9_]+)$/.exec(url.pathname)?.[1]
+        : undefined;
+    if (rpc === undefined) {
+      return fetch(input, init);
+    }
+
+    const callerSignal =
+      init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const retryable =
+      retryableWorkerReads.has(rpc) &&
+      !(input instanceof Request) &&
+      (init?.body == null || typeof init.body === "string");
+    for (let attempt = 0; ; attempt += 1) {
+      const timeout = AbortSignal.timeout(workerRpcTimeoutMs);
+      const signal = callerSignal
+        ? AbortSignal.any([callerSignal, timeout])
+        : timeout;
+      try {
+        const response = await fetch(input, { ...init, signal });
+        if (
+          retryable &&
+          attempt < workerReadRetryDelaysMs.length &&
+          [502, 503, 504].includes(response.status)
+        ) {
+          await response.arrayBuffer();
+        } else {
+          return response;
+        }
+      } catch (error) {
+        if (callerSignal?.aborted) {
+          throw error;
+        }
+        const networkFailure =
+          error instanceof TypeError ||
+          (error instanceof Error && error.name === "TimeoutError");
+        if (!networkFailure && !timeout.aborted) {
+          throw error;
+        }
+        if (!retryable || attempt >= workerReadRetryDelaysMs.length) {
+          const cause = error instanceof Error ? error.cause : undefined;
+          const code =
+            cause !== null &&
+            typeof cause === "object" &&
+            "code" in cause &&
+            typeof cause.code === "string" &&
+            /^[A-Z][A-Z0-9_]{1,39}$/.test(cause.code)
+              ? ` (${cause.code})`
+              : "";
+          const reason = timeout.aborted
+            ? "timed out"
+            : "network request failed";
+          throw new Error(
+            `Supabase ${rpc} ${reason}${code}.${retryable ? "" : " The operation may have been applied; reconcile before retrying."}`,
+            { cause: error },
+          );
+        }
+      }
+
+      const wait = workerReadRetryDelaysMs[attempt];
+      if (wait === undefined) {
+        throw new Error(`Missing retry delay for Supabase ${rpc}.`);
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, wait));
+    }
+  };
 }
 
 async function unwrapRpc<T>(response: RpcResponse<T>): Promise<T> {
@@ -302,8 +391,7 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
           p_environment: environment,
         }),
       ),
-    getSafetyChecks: () =>
-      unwrapRpc(client.rpc("rpc_get_safety_checks")),
+    getSafetyChecks: () => unwrapRpc(client.rpc("rpc_get_safety_checks")),
     purgeExpiredRecords: (args) =>
       unwrapRpc(client.rpc("rpc_purge_expired_records", args)),
     logEvent: (eventType, environment, cardId, details) =>
@@ -358,6 +446,7 @@ export function createWorkerRpcApi(
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
+    global: { fetch: workerRpcFetch(supabaseUrl) },
   });
   return createRpcMethods(client);
 }

@@ -230,6 +230,44 @@ const cardActions = {
 } satisfies Pick<CandidateCardService, "createExitCard" | "notifyAlert">;
 
 describe("execution service", () => {
+  it("halts and does not submit orders when the safety-check RPC is unavailable", async () => {
+    const haltDay = vi.fn(async () => true);
+    const getExecutionCards = vi.fn(async () => [makeCard("approved")]);
+    const notifyAlert = vi.fn(async () => undefined);
+    const broker = makeBroker();
+    const service = new ExecutionService(
+      makeRpc({
+        getSafetyChecks: async () => {
+          throw new Error("Supabase connection unavailable");
+        },
+        getExecutionCards,
+        haltDay,
+      }),
+      broker,
+      makePack(),
+      { ...cardActions, notifyAlert },
+      config,
+      "demo",
+    );
+
+    await expect(service.tick(now)).rejects.toThrow(
+      "Supabase connection unavailable",
+    );
+    expect(haltDay).toHaveBeenCalledWith(
+      "2026-12-16",
+      "demo",
+      "Supabase connection unavailable",
+    );
+    expect(notifyAlert).toHaveBeenCalledWith(
+      "Execution worker error",
+      "Supabase connection unavailable",
+    );
+    expect(getExecutionCards).not.toHaveBeenCalled();
+    expect(broker.placeLimitOrder).not.toHaveBeenCalled();
+    expect(broker.placeMarketOrder).not.toHaveBeenCalled();
+    expect(broker.placeStopOrder).not.toHaveBeenCalled();
+  });
+
   it("does not submit orders for a card that has not been approved", async () => {
     const broker = makeBroker();
     const service = new ExecutionService(

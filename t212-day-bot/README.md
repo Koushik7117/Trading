@@ -146,6 +146,13 @@ environment's audit context. Approval tokens are hashed inside Postgres and
 are never returned by an RPC. Keep the Supabase service-role key in the worker
 environment only.
 
+The worker bounds Supabase RPC requests to five seconds and retries selected
+read-only RPCs briefly after connection or gateway failures. Writes are never
+replayed automatically: if a write times out, its outcome may be unknown, so
+inspect the dashboard, audit log and execution intents before taking further
+action. Persistent network failures still raise safety alerts; check Supabase
+availability, DNS and connectivity rather than disabling safety checks.
+
 ## Trade-card approvals (Phase 4)
 
 Copy `.env.example` to the repository-root `.env` and set values locally. The
