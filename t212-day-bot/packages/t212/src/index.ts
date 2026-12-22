@@ -34,6 +34,8 @@ const apiBaseUrls: Record<TradingEnvironment, string> = {
 const instrumentCacheTtlMs = 10 * 60 * 1000;
 const requestTimeoutMs = 10_000;
 const maxRetries = 3;
+const rateLimitSafetyMarginMs = 250;
+const maxRateLimitWaitMs = 30_000;
 
 export interface RateLimitSnapshot {
   limit: number | null;
@@ -104,6 +106,9 @@ class RequestRateLimiter {
       const lastRequestAt = this.#lastRequestAt.get(bucket) ?? 0;
       const blockedUntil = this.#blockedUntil.get(bucket) ?? 0;
       const now = Date.now();
+      if (blockedUntil - now > maxRateLimitWaitMs) {
+        throw new RateLimitWaitError();
+      }
       await delay(
         Math.max(
           0,
@@ -114,6 +119,24 @@ class RequestRateLimiter {
 
       const response = await request();
       this.#readRateLimitHeaders(bucket, minimumIntervalMs, response.headers);
+      if (response.status === 429) {
+        const now = Date.now();
+        const retryAfter = parseRetryAfter(response.headers) ?? 0;
+        const resetAt = parseResetAt(response.headers) ?? 0;
+        const waitMs = Math.max(
+          retryAfter,
+          resetAt - now,
+          minimumIntervalMs,
+          1_000,
+        );
+        this.#blockedUntil.set(
+          bucket,
+          Math.max(
+            this.#blockedUntil.get(bucket) ?? 0,
+            now + waitMs + rateLimitSafetyMarginMs,
+          ),
+        );
+      }
       return response;
     } finally {
       release();
@@ -170,8 +193,16 @@ class RequestRateLimiter {
       periodSeconds === null ? minimumIntervalMs : periodSeconds * 1000;
     this.#blockedUntil.set(
       bucket,
-      resetAtMs !== null && resetAtMs > now ? resetAtMs : now + fallbackWaitMs,
+      (resetAtMs !== null && resetAtMs > now
+        ? resetAtMs
+        : now + fallbackWaitMs) + rateLimitSafetyMarginMs,
     );
+  }
+}
+
+class RateLimitWaitError extends Error {
+  constructor() {
+    super("Trading 212 rate-limit reset is more than 30 seconds away.");
   }
 }
 
@@ -180,6 +211,7 @@ export class Trading212Client {
   readonly #baseUrl: string;
   readonly #basePath: string;
   readonly #rateLimiter = new RequestRateLimiter();
+  #accountSummaryRequest: Promise<T212AccountSummary> | undefined;
   #instrumentRequest: Promise<T212Instrument[]> | undefined;
   #cachedInstruments:
     | { expiresAt: number; values: T212Instrument[]; tickerMap: UsTickerMap }
@@ -216,7 +248,15 @@ export class Trading212Client {
   }
 
   getAccountSummary(): Promise<T212AccountSummary> {
-    return this.#getJson("/equity/account/summary", accountSummarySchema);
+    if (this.#accountSummaryRequest === undefined) {
+      this.#accountSummaryRequest = this.#getJson(
+        "/equity/account/summary",
+        accountSummarySchema,
+      ).finally(() => {
+        this.#accountSummaryRequest = undefined;
+      });
+    }
+    return this.#accountSummaryRequest;
   }
 
   getPositions(): Promise<T212Position[]> {
@@ -227,10 +267,7 @@ export class Trading212Client {
     return this.#getJson("/equity/orders", pendingOrdersResponseSchema);
   }
 
-  getOrderHistory(
-    ticker: string,
-    limit = 50,
-  ): Promise<T212HistoricalOrder[]> {
+  getOrderHistory(ticker: string, limit = 50): Promise<T212HistoricalOrder[]> {
     if (!/^[A-Z0-9.]+_US_EQ$/.test(ticker)) {
       throw new RangeError("Order history requires a US-equity ticker.");
     }
@@ -284,6 +321,14 @@ export class Trading212Client {
           }),
       );
     } catch (cause) {
+      if (cause instanceof RateLimitWaitError) {
+        throw new T212ApiError(
+          `${cause.message} (${endpoint})`,
+          this.environment,
+          endpoint,
+          429,
+        );
+      }
       throw new T212NetworkError(
         `Trading 212 cancellation request for order ${id} failed or timed out; cancellation may still have been accepted.`,
         this.environment,
@@ -455,6 +500,14 @@ export class Trading212Client {
             }),
         );
       } catch (cause) {
+        if (cause instanceof RateLimitWaitError) {
+          throw new T212ApiError(
+            `${cause.message} (${endpoint})`,
+            this.environment,
+            endpoint,
+            429,
+          );
+        }
         throw new T212NetworkError(
           `Trading 212 request to ${endpoint} failed or timed out.`,
           this.environment,
@@ -476,12 +529,14 @@ export class Trading212Client {
         response.status === 429 ||
         (response.status >= 500 && response.status <= 599);
       if (canRetry && attempt < maxRetries) {
-        const retryDelay = this.#rateLimiter.retryDelay(
-          response.headers,
-          attempt,
-        );
+        const retryDelay =
+          response.status === 429
+            ? 0
+            : this.#rateLimiter.retryDelay(response.headers, attempt);
         await response.arrayBuffer();
-        await delay(retryDelay);
+        if (retryDelay > 0) {
+          await delay(retryDelay);
+        }
         continue;
       }
 
@@ -544,6 +599,7 @@ export class Trading212Client {
     }
     switch (endpoint) {
       case "/equity/account/summary":
+        return 5_000 + rateLimitSafetyMarginMs;
       case "/equity/orders":
         return 5_000;
       case "/equity/metadata/instruments":
@@ -578,6 +634,14 @@ export class Trading212Client {
           }),
       );
     } catch (cause) {
+      if (cause instanceof RateLimitWaitError) {
+        throw new T212ApiError(
+          `${cause.message} (${endpoint})`,
+          this.environment,
+          endpoint,
+          429,
+        );
+      }
       throw new T212NetworkError(
         `Trading 212 order submission to ${endpoint} failed or timed out; the order may still have been accepted.`,
         this.environment,

@@ -86,6 +86,15 @@ instruments; it does not place or modify orders. The client validates API
 responses, observes rate-limit headers, and caches the instrument list. Live
 mode remains guarded by both `T212_ENV=live` and `T212_ALLOW_LIVE=true`.
 
+Trading 212's account-summary limit is one request per five seconds and is
+shared by all API keys for the same account. Avoid running other integrations
+or the read-only check alongside the worker if they compete for that limit.
+The client combines overlapping summary reads, respects rate-limit cooldowns
+and does not reuse an old account summary. If a cooldown exceeds 30 seconds or
+retries are exhausted, the error is surfaced and the risk monitor's existing
+safety actions still apply. Review the dashboard's day status and alerts after
+such an error; do not disable safety checks to bypass a halt.
+
 To refresh the environment-specific watchlist validation snapshot without
 starting the worker's scanning or execution services, run
 `npm run t212:sync-instruments -- AVGO`. It requires Trading 212 credentials

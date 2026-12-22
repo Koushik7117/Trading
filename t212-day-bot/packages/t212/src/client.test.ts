@@ -1,5 +1,13 @@
 import { readFileSync } from "node:fs";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { z } from "zod";
@@ -28,7 +36,11 @@ function makeClient(): Trading212Client {
 }
 
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
-afterEach(() => server.resetHandlers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  server.resetHandlers();
+});
 afterAll(() => server.close());
 
 describe("Trading212Client", () => {
@@ -208,7 +220,9 @@ describe("Trading212Client", () => {
       }),
     );
 
-    await expect(makeClient().getOrderHistory("AAPL_US_EQ")).resolves.toMatchObject([
+    await expect(
+      makeClient().getOrderHistory("AAPL_US_EQ"),
+    ).resolves.toMatchObject([
       {
         order: { id: 42, status: "FILLED" },
         fill: { id: 501, price: 175.1, quantity: 1 },
@@ -326,6 +340,100 @@ describe("Trading212Client", () => {
     });
     expect(client.rateLimit?.resetAtMs).not.toBeNull();
   }, 10_000);
+
+  it("shares only in-flight account summary reads and fetches fresh data afterwards", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));
+    let finish!: (response: Response) => void;
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue(
+        new Response(JSON.stringify(readFixture("account-summary.json"))),
+      );
+    const client = makeClient();
+    const first = client.getAccountSummary();
+    const overlapping = client.getAccountSummary();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    finish(new Response(JSON.stringify(readFixture("account-summary.json"))));
+    await expect(Promise.all([first, overlapping])).resolves.toHaveLength(2);
+
+    const next = client.getAccountSummary();
+    await vi.advanceTimersByTimeAsync(5_249);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await next;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares a 429 cooldown with queued reads while preserving request ordering", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));
+    let historyRequests = 0;
+    let positionRequests = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("/equity/positions")) {
+        positionRequests += 1;
+        return new Response(JSON.stringify(readFixture("positions.json")));
+      }
+      historyRequests += 1;
+      return historyRequests === 1
+        ? new Response("{}", { status: 429, headers: { "retry-after": "10" } })
+        : new Response(JSON.stringify({ items: [], nextPagePath: null }));
+    });
+
+    const client = makeClient();
+    const first = client.getOrderHistory("AAPL_US_EQ");
+    const queued = client.getOrderHistory("MSFT_US_EQ");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(historyRequests).toBe(1);
+    const positions = client.getPositions();
+    await vi.advanceTimersByTimeAsync(10_249);
+    expect(historyRequests).toBe(1);
+    expect(positionRequests).toBe(0);
+    await vi.advanceTimersByTimeAsync(3_010);
+    await Promise.all([first, queued, positions]);
+    expect(historyRequests).toBe(3);
+    expect(positionRequests).toBe(1);
+  });
+
+  it("surfaces long rate-limit waits instead of indefinitely stalling a safety read", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response("{}", { status: 429, headers: { "retry-after": "3600" } }),
+      )
+      .mockResolvedValue(
+        new Response(JSON.stringify(readFixture("account-summary.json"))),
+      );
+    const client = makeClient();
+    const result = client.getAccountSummary();
+    const failure = expect(result).rejects.toMatchObject({
+      name: "T212ApiError",
+      status: 429,
+      message: expect.stringContaining("more than 30 seconds"),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await failure;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(client.getAccountSummary()).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3_600_250);
+    const recovered = client.getAccountSummary();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(recovered).resolves.toMatchObject({ currency: "GBP" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it("retries 5xx responses with exponential backoff", async () => {
     let requests = 0;
