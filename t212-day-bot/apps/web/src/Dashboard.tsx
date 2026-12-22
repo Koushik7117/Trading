@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import {
   type AuditLogRow,
@@ -9,9 +9,10 @@ import {
   type WatchlistRow,
 } from "@t212/core/browser";
 import botConfig from "../../../config/bot.config.json";
-import ConfigPage, { WorkerBadge } from "./ConfigPage.js";
+import ConfigPage, { Help, WorkerBadge } from "./ConfigPage.js";
 import { useWorkerControl } from "./control.js";
 import { browserApi } from "./supabase.js";
+import { addWatchlistTicker } from "./watchlist.js";
 
 type DashboardPage = "approvals" | "today" | "watchlist" | "config" | "audit";
 type AuthState =
@@ -262,7 +263,10 @@ export default function Dashboard() {
     return (
       <main className="dashboard-auth">
         <EnvironmentBanner />
-        <Notice title="Supabase dashboard setup required" message={auth.message} />
+        <Notice
+          title="Supabase dashboard setup required"
+          message={auth.message}
+        />
         <button
           className="secondary-button"
           onClick={() => window.location.reload()}
@@ -733,29 +737,32 @@ function WatchlistPage({
   const [ticker, setTicker] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const enabled = data.watchlist.filter((item) => item.enabled);
+  const disabled = data.watchlist.filter((item) => !item.enabled);
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const normalized = ticker.trim().toUpperCase();
-    if (api === null) {
-      setError("Supabase is not configured.");
+    if (busy !== null) {
       return;
     }
-    if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(normalized)) {
-      setError("Enter a valid US stock ticker, such as AAPL.");
+    setMessage(null);
+    if (api === null) {
+      setError("Supabase is not configured.");
       return;
     }
     setBusy(normalized);
     setError(null);
     try {
-      if (!(await api.isSupportedTicker(normalized, activeEnvironment))) {
-        throw new Error(
-          `That symbol is not in the synced Trading 212 US-equity list for ${activeEnvironment}. Run npm run t212:sync-instruments -- ${normalized} to refresh it, then try again. If it is still missing, Trading 212 did not return it for this environment.`,
-        );
-      }
-      await api.setWatchlistTicker(normalized, true, activeEnvironment);
+      const result = await addWatchlistTicker(api, ticker, activeEnvironment);
       setTicker("");
       await onUpdated();
+      setMessage(
+        result.reenabled
+          ? `${result.ticker} has been re-enabled.`
+          : `${result.ticker} has been added to your watchlist.`,
+      );
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -765,10 +772,15 @@ function WatchlistPage({
 
   const toggle = async (item: WatchlistRow): Promise<void> => {
     if (api === null) {
+      setError("Supabase is not configured.");
+      return;
+    }
+    if (busy !== null) {
       return;
     }
     setBusy(item.ticker);
     setError(null);
+    setMessage(null);
     try {
       await api.setWatchlistTicker(
         item.ticker,
@@ -776,6 +788,11 @@ function WatchlistPage({
         activeEnvironment,
       );
       await onUpdated();
+      setMessage(
+        item.enabled
+          ? `${item.ticker} has been disabled and will no longer be scanned.`
+          : `${item.ticker} has been re-enabled.`,
+      );
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -791,28 +808,55 @@ function WatchlistPage({
       <h2>Watchlist</h2>
       <p className="intro">
         Additions are checked against the selected environment&apos;s
-        worker-synced Trading 212 instrument list. Disabled symbols remain saved
-        but are not scanned.
+        worker-synced Trading 212 instrument list. Use the cross to remove a
+        symbol from scanning; it remains available to re-enable.
       </p>
       {error ? (
-        <p className="error-text" role="alert">
+        <p className="watchlist-message error-text" role="alert">
           {error}
         </p>
       ) : null}
+      {message ? (
+        <p className="watchlist-message success-text" role="status">
+          {message}
+        </p>
+      ) : null}
       <section className="panel">
-        <form className="inline-form" onSubmit={(event) => void submit(event)}>
-          <label htmlFor="watchlist-ticker">Add US ticker</label>
-          <input
-            autoCapitalize="characters"
-            autoComplete="off"
-            id="watchlist-ticker"
-            maxLength={10}
-            onChange={(event) => setTicker(event.target.value.toUpperCase())}
-            placeholder="AAPL"
-            value={ticker}
-          />
-          <button disabled={busy !== null} type="submit">
-            {busy === ticker.trim().toUpperCase() ? "Adding…" : "Add ticker"}
+        <h3>Add a symbol</h3>
+        <form
+          className="watchlist-form"
+          onSubmit={(event) => void submit(event)}
+        >
+          <div className="watchlist-entry">
+            <span className="config-field-label">
+              <label htmlFor="watchlist-ticker">US stock ticker</label>
+              <Help
+                label="US stock ticker"
+                text="Enter a US equity symbol, for example AAPL or MSFT. Symbols are checked against the selected environment's synced Trading 212 list. The watchlist is shared between environments. Adding a disabled symbol re-enables it."
+              />
+            </span>
+            <input
+              autoCapitalize="characters"
+              autoComplete="off"
+              id="watchlist-ticker"
+              maxLength={10}
+              onChange={(event) => {
+                setTicker(event.target.value.toUpperCase());
+                setError(null);
+                setMessage(null);
+              }}
+              placeholder="e.g. AAPL"
+              value={ticker}
+            />
+          </div>
+          <button
+            disabled={busy !== null}
+            title="Add a supported symbol, or re-enable a disabled symbol."
+            type="submit"
+          >
+            {busy !== null && busy === ticker.trim().toUpperCase()
+              ? "Adding…"
+              : "Add ticker"}
           </button>
         </form>
         <p className="muted">
@@ -822,35 +866,92 @@ function WatchlistPage({
         </p>
       </section>
       <section className="panel">
-        <h3>Current symbols</h3>
-        {data.watchlist.length === 0 ? (
-          <EmptyState message="The watchlist is empty." />
+        <div className="watchlist-heading">
+          <div>
+            <h3>Active symbols</h3>
+            <p className="muted">Symbols included in the worker&apos;s scans</p>
+          </div>
+          <span className="watchlist-count">
+            {enabled.length} {enabled.length === 1 ? "symbol" : "symbols"}
+          </span>
+        </div>
+        {enabled.length === 0 ? (
+          <EmptyState message="No active symbols. Add a ticker to get started." />
         ) : (
           <ul className="watchlist">
-            {data.watchlist.map((item) => (
-              <li key={item.ticker}>
-                <span>
-                  <strong>{item.ticker}</strong>
-                  <small>{item.enabled ? "Enabled" : "Disabled"}</small>
-                </span>
-                <button
-                  className={item.enabled ? "secondary-button" : ""}
-                  disabled={busy !== null}
-                  onClick={() => void toggle(item)}
-                  type="button"
-                >
-                  {busy === item.ticker
-                    ? "Saving…"
-                    : item.enabled
-                      ? "Remove"
-                      : "Enable"}
-                </button>
-              </li>
+            {enabled.map((item) => (
+              <WatchlistCard
+                busy={busy}
+                item={item}
+                key={item.ticker}
+                onToggle={toggle}
+              />
             ))}
           </ul>
         )}
+        {disabled.length > 0 ? (
+          <details className="watchlist-disabled">
+            <summary>Disabled symbols ({disabled.length})</summary>
+            <p className="muted">
+              These symbols are saved but are not scanned.
+            </p>
+            <ul className="watchlist">
+              {disabled.map((item) => (
+                <WatchlistCard
+                  busy={busy}
+                  item={item}
+                  key={item.ticker}
+                  onToggle={toggle}
+                />
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </section>
     </section>
+  );
+}
+
+function WatchlistCard({
+  item,
+  busy,
+  onToggle,
+}: {
+  item: WatchlistRow;
+  busy: string | null;
+  onToggle: (item: WatchlistRow) => Promise<void>;
+}) {
+  const tooltipId = useId();
+  return (
+    <li className={item.enabled ? "watchlist-card" : "watchlist-card disabled"}>
+      <span className="watchlist-symbol">
+        <strong>{item.ticker}</strong>
+        <small>
+          {busy === item.ticker
+            ? "Saving…"
+            : item.enabled
+              ? "Active"
+              : "Disabled"}
+        </small>
+      </span>
+      <span className="watchlist-action">
+        <button
+          aria-describedby={tooltipId}
+          aria-label={`${item.enabled ? "Remove" : "Enable"} ${item.ticker}`}
+          className={item.enabled ? "watchlist-remove" : "watchlist-enable"}
+          disabled={busy !== null}
+          onClick={() => void onToggle(item)}
+          type="button"
+        >
+          {item.enabled ? <span aria-hidden="true">×</span> : "Enable"}
+        </button>
+        <span className="watchlist-action-tip" id={tooltipId} role="tooltip">
+          {item.enabled
+            ? `Remove ${item.ticker} from scans. It remains saved and can be re-enabled.`
+            : `Re-enable ${item.ticker} for scans, if supported in this environment.`}
+        </span>
+      </span>
+    </li>
   );
 }
 

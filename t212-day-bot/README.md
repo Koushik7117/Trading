@@ -208,6 +208,10 @@ banner is green for demo and red for live. Today shows the risk monitor's latest
 broker-position snapshot, daily P&L, recorded orders, scan status, and recent
 skipped/blocked candidates. Watchlist additions are limited to symbols in the
 Trading 212 US-equity instrument list last synced by the worker.
+The Watchlist tab shows active tickers as cards; the red cross disables a ticker
+without deleting it. Re-enable it from **Disabled symbols** or by adding it
+again. The watchlist is shared between environments, while supported-symbol
+validation uses the currently selected environment.
 
 ### Config page and worker control
 

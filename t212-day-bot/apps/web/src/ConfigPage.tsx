@@ -84,7 +84,7 @@ const toggleHelp: Record<string, string> = {
     "Delete old expired cards only when they have no orders or execution intents. Their approvals are also deleted; audit references are preserved without the card link.",
 };
 
-function Help({ label, text }: { label: string; text: string }) {
+export function Help({ label, text }: { label: string; text: string }) {
   const id = useId();
   return (
     <span className="config-help">
