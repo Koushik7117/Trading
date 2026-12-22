@@ -129,6 +129,43 @@ describe("daily committed risk", () => {
   });
 });
 
+describe("daily risk monitor failures", () => {
+  it("retries a failed halt even after the original error has cleared", async () => {
+    const haltDay = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValue(true);
+    const monitor = new RiskMonitor(
+      {
+        getSafetyChecks: vi
+          .fn()
+          .mockRejectedValueOnce(new Error("broker unreachable"))
+          .mockRejectedValue(new Error("something else")),
+        haltDay,
+        logEvent: async () => "audit-id",
+      } as never,
+      {} as never,
+      {} as never,
+      { notifyAlert: async () => undefined } as never,
+      testConfig,
+      "demo",
+    );
+    const now = new Date("2026-12-16T18:00:00.000Z");
+
+    await expect(monitor.tick(now)).rejects.toThrow("broker unreachable");
+    await expect(monitor.tick(now)).rejects.toThrow("something else");
+
+    expect(haltDay).toHaveBeenCalledWith(
+      "2026-12-16",
+      "demo",
+      "broker unreachable",
+    );
+    expect(
+      haltDay.mock.calls.filter(([, , reason]) => reason === "broker unreachable"),
+    ).toHaveLength(2);
+  });
+});
+
 describe("dashboard position snapshots", () => {
   it("persists current broker positions for the authenticated dashboard", async () => {
     const now = new Date("2026-12-16T18:00:00.000Z");

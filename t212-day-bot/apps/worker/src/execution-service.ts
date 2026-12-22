@@ -71,6 +71,7 @@ export class ExecutionService {
   readonly #cancelRequested = new Map<string, number>();
   readonly #stopPreparationRetryAt = new Map<string, number>();
   readonly #intentionalStopCancellations = new Set<number>();
+  #pendingHalt: { tradeDate: string; reason: string } | undefined;
   readonly #alertedErrors = new Set<string>();
   readonly #unknownHandled = new Set<string>();
   readonly #completedSafetyFailures = new Set<string>();
@@ -90,6 +91,7 @@ export class ExecutionService {
     }
     this.#running = true;
     try {
+      await this.#retryPendingHalt();
       this.#bypassSafetyChecks =
         !(await this.rpc.getSafetyChecks());
       const cards = await this.rpc.getExecutionCards(this.environment);
@@ -1236,6 +1238,23 @@ export class ExecutionService {
     }
   }
 
+  // A halt that failed (e.g. offline) must still land after errors stop.
+  async #retryPendingHalt(): Promise<void> {
+    const halt = this.#pendingHalt;
+    if (halt === undefined) {
+      return;
+    }
+    try {
+      await this.rpc.haltDay(halt.tradeDate, this.environment, halt.reason);
+      this.#pendingHalt = undefined;
+    } catch (error) {
+      logger.error(
+        { error: errorMessage(error) },
+        "Daily halt is still not recorded",
+      );
+    }
+  }
+
   async #handleUnexpectedError(error: unknown, now: Date): Promise<void> {
     const message = errorMessage(error);
     if (this.#alertedErrors.has(message)) {
@@ -1250,6 +1269,9 @@ export class ExecutionService {
         reason: message,
       }),
     ]);
+    if (outcomes[0].status === "rejected") {
+      this.#pendingHalt = { tradeDate, reason: message };
+    }
     const failures = outcomes
       .filter(
         (result): result is PromiseRejectedResult =>

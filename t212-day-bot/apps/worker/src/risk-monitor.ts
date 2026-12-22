@@ -45,6 +45,7 @@ type RiskPack = Pick<PackBridge, "marketClock" | "quote">;
 
 export class RiskMonitor {
   #running = false;
+  #pendingHalt: { tradeDate: string; reason: string } | undefined;
   readonly #alertedErrors = new Set<string>();
 
   constructor(
@@ -62,6 +63,7 @@ export class RiskMonitor {
     }
     this.#running = true;
     try {
+      await this.#retryPendingHalt();
       const safetyChecksEnabled = await this.rpc.getSafetyChecks();
       const nowNewYork = formatNewYorkTime(now);
       const clock = await this.pack.marketClock(nowNewYork, process.cwd());
@@ -268,6 +270,9 @@ export class RiskMonitor {
             reason: message,
           }),
         ]);
+        if (outcomes[0].status === "rejected") {
+          this.#pendingHalt = { tradeDate, reason: message };
+        }
         const failures = outcomes
           .filter(
             (outcome): outcome is PromiseRejectedResult =>
@@ -288,6 +293,23 @@ export class RiskMonitor {
       throw error;
     } finally {
       this.#running = false;
+    }
+  }
+
+  // A halt that failed (e.g. offline) must still land after errors stop.
+  async #retryPendingHalt(): Promise<void> {
+    const halt = this.#pendingHalt;
+    if (halt === undefined) {
+      return;
+    }
+    try {
+      await this.rpc.haltDay(halt.tradeDate, this.environment, halt.reason);
+      this.#pendingHalt = undefined;
+    } catch (error) {
+      logger.error(
+        { error: error instanceof Error ? error.message : String(error) },
+        "Daily halt is still not recorded",
+      );
     }
   }
 
