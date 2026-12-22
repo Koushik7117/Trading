@@ -8,7 +8,9 @@
     },
     "setups": [
       "orb",
-      "daily"
+      "breakout_20d",
+      "bull_flag",
+      "oversold"
     ]
   },
   "watchlist": {
@@ -22,15 +24,15 @@
     "dailyLossLimitGbp": 50,
     "softLimitPct": 70,
     "maxLossPerTradeGbp": 15,
-    "maxTradesPerDay": 3,
+    "maxTradesPerDay": 6,
     "maxPositionGbp": 500,
-    "maxSharesPerTrade": 2,
+    "maxSharesPerTrade": 100,
     "minRewardRisk": 1
   },
   "order": {
     "entryType": "limit",
     "flatByNy": "15:55",
-    "executionTimeoutSeconds": 120
+    "executionTimeoutSeconds": 300
   },
   "notify": {
     "channels": [

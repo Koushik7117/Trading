@@ -226,6 +226,8 @@ Vite dev and preview servers proxy `/api` to it. A static deployment without the
 service can still change runtime flags, but cannot edit settings or control the
 worker. Position snapshots and the supported ticker list refresh when the worker
 runs; the timestamp in Today indicates snapshot freshness.
+Hover over a Config control or focus its question-mark help button for details
+and examples. Action buttons also have hover descriptions.
 
 - Settings apply when the worker restarts. In live mode a config change also
   requires `npm run go-live:check` again before the worker will start.

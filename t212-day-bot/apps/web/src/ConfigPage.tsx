@@ -24,6 +24,85 @@ interface FormState {
 
 const FormContext = createContext<FormState | null>(null);
 
+const fieldHelp: Record<string, string> = {
+  "scan.intervalMinutes":
+    "Time between scan cycles, from 1 to 1,440 minutes. For example, 15 scans roughly every 15 minutes within the trading window.",
+  "scan.tradingWindow.start":
+    "Earliest scan time in New York time, using a 24-hour clock. For example, 09:45 is 9:45 a.m. Eastern.",
+  "scan.tradingWindow.end":
+    "End of the scan window in New York time; it must be later than the start. For example, 15:30 is 3:30 p.m. Eastern.",
+  "scan.setups":
+    "Enter exact scanner setup names separated by commas. Example: orb, breakout_20d. Use orb for a breakout of the first 15-minute opening range during the session; breakout_20d looks for a daily close above the previous 20 closes. Other daily tags include bull_flag and oversold. Daily hits need a scanner-provided entry level or they are skipped. Neither breakout nor daily is a recognized setup name.",
+  "risk.dailyLossLimitGbp":
+    "Daily hard-loss threshold in pounds, including committed stop risk. For example, 50 sets a £50 threshold. Safety checks must be enabled for the trading safety gates.",
+  "risk.softLimitPct":
+    "Percentage of the daily loss limit at which the soft threshold is reached. For example, 70 with a £50 limit gives £35. Safety checks must be enabled for the trading safety gates.",
+  "risk.maxLossPerTradeGbp":
+    "Maximum planned loss per trade in pounds, used in sizing against the stop. For example, 15 targets no more than £15 of planned stop risk; actual losses can differ.",
+  "risk.maxTradesPerDay":
+    "Maximum daily entry trades. For example, 3 limits the day to three entries when safety checks are enabled.",
+  "risk.maxPositionGbp":
+    "Maximum planned position value in pounds. For example, 500 caps the planned position at £500.",
+  "risk.maxSharesPerTrade":
+    "Maximum whole shares per trade. For example, 2 limits a candidate to two shares, even if other limits permit more.",
+  "risk.minRewardRisk":
+    "Minimum planned reward-to-risk ratio. For example, 2 requires planned reward of at least twice the planned risk; it does not guarantee returns.",
+  "card.expiryMinutes":
+    "How long a new approval card remains valid, from 1 to 1,440 minutes. For example, 5 gives five minutes to act.",
+  "card.maxPriceDriftPct":
+    "Maximum allowed percentage change from the card's reference price before execution. For example, 2 allows up to 2% drift; pre-order safety checks must be enabled.",
+  "order.entryType":
+    "Limit submits an entry with a specified price; market requests the available market price. A limit may not fill, while a market order can fill at an unexpected price.",
+  "order.flatByNy":
+    "New York time at which the risk monitor can propose a flat-by-close exit card, for example 15:55. The exit still requires explicit approval; this does not automatically close the position.",
+  "order.executionTimeoutSeconds":
+    "How long the worker waits for an unfilled entry before attempting cancellation, from 5 to 900 seconds. For example, 120 is two minutes.",
+  "watchlist.source":
+    "This setting is stored as supabase or file, but the live worker currently reads the enabled Supabase watchlist regardless of this selection.",
+  retention:
+    "Age in whole days before eligible records can be deleted, from 1 to 365. For example, 1 means older than one day. The worker checks on startup and hourly; deletion is permanent.",
+};
+
+const toggleHelp: Record<string, string> = {
+  "Safety checks":
+    "Applies immediately. Enables the kill switch, halted-day, loss and trade-limit gates, and pre-order checks. With this off, those gates are not enforced.",
+  "Kill switch":
+    "Applies immediately. When safety checks are enabled, turning this on blocks scanning and new execution. It does not automatically close existing positions.",
+  "Email notifications":
+    "Send approval cards and safety alerts by email. Email delivery requires the worker's SMTP configuration.",
+  "Telegram notifications":
+    "Telegram delivery is not implemented. It cannot be enabled for a runnable configuration.",
+  "Kill switch default":
+    "Stored in the configuration, but the worker currently uses the database runtime flag instead. Use the Kill switch toggle above to change the active flag.",
+  "Audit log":
+    "Permanently delete audit events in the worker's environment after the configured retention period. For example, enable this and set 1 day to remove older events.",
+  Approvals:
+    "Delete old approvals only for rejected, expired, closed or failed cards. Deleting an eligible expired trade card also deletes its approvals, even if this switch is off.",
+  "Execution intents":
+    "Delete old submitted or rejected intents belonging to finished cards. Submitting and unknown intents are retained for reconciliation.",
+  "Expired trade cards":
+    "Delete old expired cards only when they have no orders or execution intents. Their approvals are also deleted; audit references are preserved without the card link.",
+};
+
+function Help({ label, text }: { label: string; text: string }) {
+  const id = useId();
+  return (
+    <span className="config-help">
+      <button
+        aria-describedby={id}
+        aria-label={`Help: ${label}`}
+        className="config-help-trigger"
+        type="button"
+      >
+        ?
+      </button>
+      <span className="config-help-tip" id={id} role="tooltip">
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export default function ConfigPage({
   worker,
   flags,
@@ -131,6 +210,7 @@ export default function ConfigPage({
         Runtime flags apply immediately. Settings are saved to{" "}
         <code>config/bot.config.json</code> and apply when the worker restarts.
       </p>
+      <p className="muted">Hover over a control or focus its ? for help.</p>
 
       <WorkerPanel environment={environment} worker={worker} />
 
@@ -304,17 +384,23 @@ export default function ConfigPage({
                 className="secondary-button"
                 disabled={saving}
                 onClick={() => void load()}
+                title="Reload the saved configuration, discarding any unsaved edits."
                 type="button"
               >
                 {dirty ? "Discard" : "Reload"}
               </button>
-              <button disabled={!dirty || saving || !reachable} type="submit">
+              <button
+                disabled={!dirty || saving || !reachable}
+                title="Save changes to the config file. The worker uses them on its next start."
+                type="submit"
+              >
                 {saving ? "Saving…" : "Save"}
               </button>
               <button
                 className="approve-button"
                 disabled={!dirty || saving || worker.status?.managed !== true}
                 onClick={() => void save(true)}
+                title="Save the settings and request a worker restart. In-flight work finishes first."
                 type="button"
               >
                 Save and restart bot
@@ -379,6 +465,7 @@ function WorkerPanel({
           className="approve-button"
           disabled={!controllable || state !== "stopped"}
           onClick={() => void run("start")}
+          title="Start the managed worker using the saved configuration."
           type="button"
         >
           Start
@@ -386,6 +473,7 @@ function WorkerPanel({
         <button
           disabled={!controllable || state !== "running"}
           onClick={() => confirmAndRun("restart")}
+          title="Restart the worker after in-flight work finishes, using the saved configuration."
           type="button"
         >
           Restart
@@ -396,6 +484,7 @@ function WorkerPanel({
             !controllable || (state !== "running" && state !== "starting")
           }
           onClick={() => confirmAndRun("stop")}
+          title="Stop the worker after in-flight work finishes."
           type="button"
         >
           Stop
@@ -498,34 +587,43 @@ function useField(path: string) {
 function Field({
   label,
   error,
+  help,
   children,
 }: {
   label: string;
   error: string | undefined;
-  children: ReactNode;
+  help: string;
+  children: (id: string) => ReactNode;
 }) {
+  const id = useId();
   return (
-    <label className={error ? "field invalid" : "field"}>
-      <span>{label}</span>
-      {children}
+    <div className={error ? "field invalid" : "field"}>
+      <span className="config-field-label">
+        <label htmlFor={id}>{label}</label>
+        <Help label={label} text={help} />
+      </span>
+      {children(id)}
       {error ? <small className="error-text">{error}</small> : null}
-    </label>
+    </div>
   );
 }
 
 function NumberField({ label, path }: { label: string; path: string }) {
   const { value, error, set } = useField(path);
   return (
-    <Field error={error} label={label}>
-      <input
-        inputMode="decimal"
-        onChange={(event) =>
-          set(event.target.value === "" ? "" : Number(event.target.value))
-        }
-        step="any"
-        type="number"
-        value={value as number | string}
-      />
+    <Field error={error} help={fieldHelp[path] ?? ""} label={label}>
+      {(id) => (
+        <input
+          id={id}
+          inputMode="decimal"
+          onChange={(event) =>
+            set(event.target.value === "" ? "" : Number(event.target.value))
+          }
+          step="any"
+          type="number"
+          value={value as number | string}
+        />
+      )}
     </Field>
   );
 }
@@ -533,12 +631,15 @@ function NumberField({ label, path }: { label: string; path: string }) {
 function TimeField({ label, path }: { label: string; path: string }) {
   const { value, error, set } = useField(path);
   return (
-    <Field error={error} label={label}>
-      <input
-        onChange={(event) => set(event.target.value)}
-        type="time"
-        value={value as string}
-      />
+    <Field error={error} help={fieldHelp[path] ?? ""} label={label}>
+      {(id) => (
+        <input
+          id={id}
+          onChange={(event) => set(event.target.value)}
+          type="time"
+          value={value as string}
+        />
+      )}
     </Field>
   );
 }
@@ -554,17 +655,20 @@ function SelectField({
 }) {
   const { value, error, set } = useField(path);
   return (
-    <Field error={error} label={label}>
-      <select
-        onChange={(event) => set(event.target.value)}
-        value={value as string}
-      >
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
+    <Field error={error} help={fieldHelp[path] ?? ""} label={label}>
+      {(id) => (
+        <select
+          id={id}
+          onChange={(event) => set(event.target.value)}
+          value={value as string}
+        >
+          {options.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      )}
     </Field>
   );
 }
@@ -584,14 +688,21 @@ function ListField({ label, path }: { label: string; path: string }) {
     );
   }, [joined]);
   return (
-    <Field error={error} label={`${label} (comma separated)`}>
-      <input
-        onChange={(event) => {
-          setText(event.target.value);
-          set(parse(event.target.value));
-        }}
-        value={text}
-      />
+    <Field
+      error={error}
+      help={fieldHelp[path] ?? ""}
+      label={`${label} (comma separated)`}
+    >
+      {(id) => (
+        <input
+          id={id}
+          onChange={(event) => {
+            setText(event.target.value);
+            set(parse(event.target.value));
+          }}
+          value={text}
+        />
+      )}
     </Field>
   );
 }
@@ -665,18 +776,25 @@ function PurgeRow({
         label={label}
         path={`${path}.enabled`}
       />
-      <Field error={days.error ?? enabled.error} label="Keep for (days)">
-        <input
-          aria-label={`${label} retention in days`}
-          min={1}
-          onChange={(event) =>
-            days.set(
-              event.target.value === "" ? "" : Number(event.target.value),
-            )
-          }
-          type="number"
-          value={days.value as number | string}
-        />
+      <Field
+        error={days.error ?? enabled.error}
+        help={fieldHelp.retention ?? ""}
+        label="Keep for (days)"
+      >
+        {(id) => (
+          <input
+            id={id}
+            aria-label={`${label} retention in days`}
+            min={1}
+            onChange={(event) =>
+              days.set(
+                event.target.value === "" ? "" : Number(event.target.value),
+              )
+            }
+            type="number"
+            value={days.value as number | string}
+          />
+        )}
       </Field>
     </div>
   );
@@ -701,7 +819,10 @@ function Toggle({
   return (
     <div className="toggle-row">
       <span>
-        <strong id={id}>{label}</strong>
+        <span className="config-field-label">
+          <strong id={id}>{label}</strong>
+          <Help label={label} text={toggleHelp[label] ?? description} />
+        </span>
         <small>{description}</small>
       </span>
       <button

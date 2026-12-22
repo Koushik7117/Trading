@@ -519,6 +519,7 @@ td {
 }
 
 .field {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 11rem);
   align-items: center;
@@ -558,6 +559,7 @@ select {
 }
 
 .toggle-row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -573,6 +575,60 @@ select {
 .toggle-row small {
   color: #93a2ad;
   line-height: 1.45;
+}
+
+.config-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.config-help-trigger {
+  display: inline-grid;
+  width: 1.15rem;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  min-height: 1.15rem;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #718a9a;
+  border-radius: 50%;
+  color: #c4d9e5;
+  background: transparent;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.config-help-tip {
+  position: absolute;
+  z-index: 5;
+  bottom: 100%;
+  left: 0;
+  display: none;
+  width: min(22rem, 100%);
+  padding: 0.75rem;
+  border: 1px solid #536775;
+  border-radius: 0.45rem;
+  color: #e8edf2;
+  background: #243541;
+  box-shadow: 0 0.5rem 1rem #0008;
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.field:hover,
+.field:focus-within,
+.toggle-row:hover,
+.toggle-row:focus-within {
+  z-index: 3;
+}
+
+.field:hover .config-help-tip,
+.field:focus-within .config-help-tip,
+.toggle-row:hover .config-help-tip,
+.toggle-row:focus-within .config-help-tip {
+  display: block;
 }
 
 .toggle {
