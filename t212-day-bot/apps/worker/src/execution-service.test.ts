@@ -178,6 +178,7 @@ function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
     logEvent: async () => "audit-id",
     getOrders: async () => [],
     getAuditLog: async () => [],
+    purgeExpiredRecords: async () => ({}),
   };
   return { ...defaults, ...overrides };
 }

@@ -124,6 +124,10 @@ the Supabase SQL Editor. It adds the database flag `safety_checks_enabled` and
 defaults it to `false`. Set it back to `true` to restore kill-switch, halted-day,
 soft-loss, trade-limit, and preflight checks.
 
+For record purging and the Config page's safety-checks toggle, run
+`supabase/migrations/20261222090000_purge_and_owner_safety_read.sql` once in
+the Supabase SQL Editor.
+
 Set `OWNER_EMAIL` to the exact email used by your Supabase Auth account and
 `VITE_OWNER_EMAIL` in the web environment. Configure the database allow-list
 once with `npm run configure-owner`; this uses the worker-only service-role RPC
@@ -205,10 +209,44 @@ broker-position snapshot, daily P&L, recorded orders, scan status, and recent
 skipped/blocked candidates. Watchlist additions are limited to symbols in the
 Trading 212 US-equity instrument list last synced by the worker.
 
-The Config page is read-only and shows the validated `config/bot.config.json`
-packaged with the web build. Rebuild or redeploy the web app after changing
-that file. Position snapshots and the supported ticker list refresh when the
-worker runs; the timestamp in Today indicates snapshot freshness.
+### Config page and worker control
+
+Run these in two terminals, then sign in and open **Config**:
+
+```powershell
+npm run control
+npm run dev --workspace @t212/web
+```
+
+`npm run control` builds and starts a local control service on
+`127.0.0.1:8787` (set `CONTROL_PORT` to change it). It accepts only the signed-in
+`OWNER_EMAIL` account, edits `config/bot.config.json`, and starts, restarts, and
+stops the worker, reporting it as starting, running, stopping, or stopped. The
+Vite dev and preview servers proxy `/api` to it. A static deployment without the
+service can still change runtime flags, but cannot edit settings or control the
+worker. Position snapshots and the supported ticker list refresh when the worker
+runs; the timestamp in Today indicates snapshot freshness.
+
+- Settings apply when the worker restarts. In live mode a config change also
+  requires `npm run go-live:check` again before the worker will start.
+- The safety-checks and kill-switch toggles are database flags and apply without
+  a restart. With safety checks off, the kill switch and risk limits are **not**
+  enforced.
+- A worker started in its own terminal shows as running but must be stopped
+  there. Stopping the control service also stops the worker it started.
+
+### Record purging
+
+Each `purge` entry in `config/bot.config.json` has `enabled` and
+`retentionDays` (default: disabled, 1 day). The worker purges the current
+environment at startup and then hourly. Deletion is permanent.
+
+| Entry               | Deletes                                                               |
+| ------------------- | --------------------------------------------------------------------- |
+| `auditLog`          | Audit events older than the retention period                          |
+| `approvals`         | Approvals of rejected, expired, closed, or failed cards               |
+| `executionIntents`  | Submitted or rejected intents of those finished cards                 |
+| `expiredTradeCards` | Expired cards without orders or intents, together with their approvals |
 
 ### Go-live checklist
 

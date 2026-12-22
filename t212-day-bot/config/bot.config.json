@@ -6,14 +6,17 @@
       "end": "16:00",
       "timeZone": "America/New_York"
     },
-    "setups": ["orb","daily"]
+    "setups": [
+      "orb",
+      "daily"
+    ]
   },
   "watchlist": {
     "source": "supabase"
   },
   "card": {
     "expiryMinutes": 5,
-    "maxPriceDriftPct": 2.0
+    "maxPriceDriftPct": 2
   },
   "risk": {
     "dailyLossLimitGbp": 50,
@@ -30,9 +33,29 @@
     "executionTimeoutSeconds": 120
   },
   "notify": {
-    "channels": ["email"]
+    "channels": [
+      "email"
+    ]
   },
   "killSwitch": {
     "default": false
+  },
+  "purge": {
+    "auditLog": {
+      "enabled": true,
+      "retentionDays": 2
+    },
+    "approvals": {
+      "enabled": true,
+      "retentionDays": 2
+    },
+    "executionIntents": {
+      "enabled": true,
+      "retentionDays": 2
+    },
+    "expiredTradeCards": {
+      "enabled": true,
+      "retentionDays": 2
+    }
   }
 }

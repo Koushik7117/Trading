@@ -9,6 +9,8 @@ import {
   type WatchlistRow,
 } from "@t212/core/browser";
 import botConfig from "../../../config/bot.config.json";
+import ConfigPage, { WorkerBadge } from "./ConfigPage.js";
+import { useWorkerControl } from "./control.js";
 import { browserApi } from "./supabase.js";
 
 type DashboardPage = "approvals" | "today" | "watchlist" | "config" | "audit";
@@ -22,6 +24,7 @@ type AuthState =
 
 interface DashboardData {
   killSwitch: boolean;
+  safetyChecks: boolean | null;
   cards: TradeCardRow[];
   positions: PositionSnapshotRow[];
   orders: OrderRow[];
@@ -52,6 +55,10 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState<DashboardPage>(readPageFromHash);
   const [now, setNow] = useState(Date.now());
+  const [dailyLimit, setDailyLimit] = useState(
+    botConfig.risk.dailyLossLimitGbp,
+  );
+  const worker = useWorkerControl(auth.kind === "owner");
 
   useEffect(() => {
     if (!supabaseUrl || !supabaseAnonKey || !ownerEmail) {
@@ -112,6 +119,7 @@ export default function Dashboard() {
     try {
       const killSwitch = await api.getKillSwitch();
       const [
+        safetyChecks,
         cards,
         positions,
         orders,
@@ -119,6 +127,7 @@ export default function Dashboard() {
         watchlist,
         audit,
       ] = await Promise.all([
+        api.getSafetyChecks().catch(() => null),
         api.getDashboardCards(environment),
         api.getDashboardPositions(environment),
         api.getOrders(null, 500, environment),
@@ -128,6 +137,7 @@ export default function Dashboard() {
       ]);
       setData({
         killSwitch,
+        safetyChecks,
         cards,
         positions,
         orders,
@@ -307,6 +317,7 @@ export default function Dashboard() {
           </p>
         </div>
         <div className="header-controls">
+          <WorkerBadge status={worker.status} />
           <span
             className={data?.killSwitch ? "switch-state on" : "switch-state"}
           >
@@ -364,7 +375,12 @@ export default function Dashboard() {
             <ApprovalsPage cards={data.cards} now={now} />
           ) : null}
           {page === "today" ? (
-            <TodayPage data={data} now={now} onRefresh={refresh} />
+            <TodayPage
+              dailyLimit={dailyLimit}
+              data={data}
+              now={now}
+              onRefresh={refresh}
+            />
           ) : null}
           {page === "watchlist" ? (
             <WatchlistPage
@@ -374,7 +390,19 @@ export default function Dashboard() {
               onUpdated={refresh}
             />
           ) : null}
-          {page === "config" ? <ConfigPage /> : null}
+          {/* Stays mounted so unsaved edits survive switching pages. */}
+          <div hidden={page !== "config"}>
+            <ConfigPage
+              environment={environment}
+              flags={data}
+              onConfigLoaded={(config) =>
+                setDailyLimit(config.risk.dailyLossLimitGbp)
+              }
+              onSetKillSwitch={changeKillSwitch}
+              onSetSafetyChecks={changeSafetyChecks}
+              worker={worker}
+            />
+          </div>
           {page === "audit" ? <AuditPage rows={data.audit} /> : null}
         </>
       )}
@@ -401,6 +429,25 @@ export default function Dashboard() {
     }
     try {
       await api.setKillSwitch(enabled, environment);
+      await refresh();
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    }
+  }
+
+  async function changeSafetyChecks(enabled: boolean): Promise<void> {
+    if (
+      api === null ||
+      !window.confirm(
+        enabled
+          ? "ENABLE safety checks?"
+          : `DISABLE safety checks on the ${environment.toUpperCase()} account? The kill switch, loss limits, trade limit and pre-order checks will not be enforced.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.setSafetyChecks(enabled, environment);
       await refresh();
     } catch (error) {
       setLoadError(errorMessage(error));
@@ -490,16 +537,17 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
 }
 
 function TodayPage({
+  dailyLimit,
   data,
   now,
   onRefresh,
 }: {
+  dailyLimit: number;
   data: DashboardData;
   now: number;
   onRefresh: () => Promise<void>;
 }) {
   const state = data.dayState;
-  const dailyLimit = botConfig.risk.dailyLossLimitGbp;
   const lossUsed = state ? Math.max(0, -state.daily_pnl_gbp) : 0;
   const limitPct = Math.min(100, (lossUsed / dailyLimit) * 100);
   const latestScan = data.audit.find((row) =>
@@ -801,22 +849,6 @@ function WatchlistPage({
             ))}
           </ul>
         )}
-      </section>
-    </section>
-  );
-}
-
-function ConfigPage() {
-  return (
-    <section className="page-content">
-      <p className="eyebrow">READ ONLY</p>
-      <h2>Active configuration</h2>
-      <p className="intro">
-        This is the validated bot configuration packaged with this web build.
-        Rebuild or redeploy the web app after changing the local config file.
-      </p>
-      <section aria-label="Bot configuration" className="panel">
-        <pre className="config-json">{JSON.stringify(botConfig, null, 2)}</pre>
       </section>
     </section>
   );

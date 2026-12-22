@@ -6,6 +6,15 @@ const clockTimeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, {
   message: "Expected a 24-hour time in HH:mm format",
 });
 
+const purgeRuleSchema = z
+  .object({
+    enabled: z.boolean(),
+    retentionDays: z.number().int().min(1).max(365),
+  })
+  .strict();
+
+const disabledPurgeRule = () => ({ enabled: false, retentionDays: 1 });
+
 export const botConfigSchema = z
   .object({
     scan: z
@@ -60,6 +69,20 @@ export const botConfigSchema = z
         default: z.boolean(),
       })
       .strict(),
+    purge: z
+      .object({
+        auditLog: purgeRuleSchema,
+        approvals: purgeRuleSchema,
+        executionIntents: purgeRuleSchema,
+        expiredTradeCards: purgeRuleSchema,
+      })
+      .strict()
+      .default(() => ({
+        auditLog: disabledPurgeRule(),
+        approvals: disabledPurgeRule(),
+        executionIntents: disabledPurgeRule(),
+        expiredTradeCards: disabledPurgeRule(),
+      })),
   })
   .strict();
 

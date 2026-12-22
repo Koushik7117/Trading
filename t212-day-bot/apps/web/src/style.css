@@ -494,16 +494,260 @@ td {
   overflow-wrap: anywhere;
 }
 
-.config-json {
+[hidden] {
+  display: none !important;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 0 1rem;
+  align-items: stretch;
+}
+
+.config-section-heading {
+  margin-bottom: 1rem;
+}
+
+.panel h3 {
+  margin: 0 0 0.75rem;
+}
+
+.config-section-heading h3,
+.worker-panel h3 {
   margin: 0;
-  overflow-x: auto;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 11rem);
+  align-items: center;
+  gap: 0.25rem 1rem;
+  padding: 0.45rem 0;
+  color: #b7c2cc;
+  font-size: 0.9rem;
+}
+
+.field small {
+  grid-column: 1 / -1;
+}
+
+.field.invalid input,
+.field.invalid select {
+  border-color: #ff9a9f;
+}
+
+select {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #536775;
+  border-radius: 0.4rem;
+  color: #e8edf2;
+  background: #17232d;
+  font: inherit;
+}
+
+input,
+select {
+  color-scheme: dark;
+}
+
+.field input,
+.field select {
+  padding: 0.5rem 0.7rem;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0;
+}
+
+.toggle-row > span {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.toggle-row small {
+  color: #93a2ad;
+  line-height: 1.45;
+}
+
+.toggle {
+  flex: none;
+  width: 3rem;
+  min-height: 1.65rem;
+  height: 1.65rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: #3d4f5c;
+  transition: background 150ms ease;
+}
+
+.toggle span {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: #e8edf2;
+  transition: transform 150ms ease;
+}
+
+.toggle[aria-checked="true"] {
+  background: #2f9e70;
+}
+
+.toggle.danger[aria-checked="true"] {
+  background: #b42332;
+}
+
+.toggle[aria-checked="true"] span {
+  transform: translateX(1.35rem);
+}
+
+.purge-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14rem;
+  align-items: center;
+  gap: 1rem;
+  border-bottom: 1px solid #243440;
+}
+
+.purge-row .field {
+  grid-template-columns: minmax(0, 1fr) 6rem;
+}
+
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #344450;
+  border-radius: 0.8rem;
+  background: #17232df2;
+  box-shadow: 0 -0.5rem 1.5rem #0006;
+}
+
+.save-bar > span {
+  flex: 1 1 14rem;
+}
+
+.save-message.success {
+  color: #7de0b2;
+}
+
+.save-message.error {
+  color: #ff9a9f;
+}
+
+.worker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid #536775;
+  border-radius: 999px;
+  color: #93a2ad;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.worker-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.worker-badge.running {
+  border-color: #7de0b2;
+  color: #7de0b2;
+}
+
+.worker-badge.starting,
+.worker-badge.stopping {
+  border-color: #f0c674;
+  color: #f0c674;
+}
+
+.worker-badge.starting .worker-dot,
+.worker-badge.stopping .worker-dot {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.worker-badge.stopped {
+  border-color: #ff9a9f;
+  color: #ff9a9f;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .worker-dot {
+    animation: none !important;
+  }
+}
+
+.worker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.worker-actions button {
+  min-width: 7rem;
+}
+
+.callout {
+  padding: 0.7rem 0.9rem;
+  border-left: 3px solid #f0c674;
+  border-radius: 0.3rem;
+  background: #f0c67414;
+  overflow-wrap: anywhere;
+}
+
+.callout.warning {
+  border-left-color: #ff9a9f;
+  background: #ff9a9f14;
+}
+
+summary {
+  color: #93a2ad;
+  cursor: pointer;
+}
+
+.worker-log {
+  max-height: 18rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border-radius: 0.4rem;
   color: #c4d9e5;
-  font-size: 0.85rem;
+  background: #0b1218;
+  font-size: 0.75rem;
   line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 button:focus-visible,
 a:focus-visible,
+select:focus-visible,
+summary:focus-visible,
 input:focus-visible {
   outline: 2px solid #92cef0;
   outline-offset: 2px;
@@ -553,5 +797,10 @@ input:focus-visible {
 
   .compact-details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .field,
+  .purge-row {
+    grid-template-columns: 1fr;
   }
 }

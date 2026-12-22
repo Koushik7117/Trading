@@ -135,6 +135,9 @@ export interface BotRpcApi {
     environment: TradingEnvironment,
   ): Promise<boolean>;
   getSafetyChecks(): Promise<boolean>;
+  purgeExpiredRecords(
+    args: Database["public"]["Functions"]["rpc_purge_expired_records"]["Args"],
+  ): Promise<Json>;
   logEvent(
     eventType: string,
     environment: TradingEnvironment,
@@ -301,6 +304,8 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
       ),
     getSafetyChecks: () =>
       unwrapRpc(client.rpc("rpc_get_safety_checks")),
+    purgeExpiredRecords: (args) =>
+      unwrapRpc(client.rpc("rpc_purge_expired_records", args)),
     logEvent: (eventType, environment, cardId, details) =>
       unwrapRpc(
         client.rpc("rpc_log_event", {

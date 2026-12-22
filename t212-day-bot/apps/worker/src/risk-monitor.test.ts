@@ -68,6 +68,12 @@ const testConfig: BotConfig = {
   },
   notify: { channels: ["email"] },
   killSwitch: { default: false },
+  purge: {
+    auditLog: { enabled: false, retentionDays: 1 },
+    approvals: { enabled: false, retentionDays: 1 },
+    executionIntents: { enabled: false, retentionDays: 1 },
+    expiredTradeCards: { enabled: false, retentionDays: 1 },
+  },
 };
 
 describe("daily committed risk", () => {

@@ -13,9 +13,11 @@ import {
 import { ExecutionService } from "./execution-service.js";
 import { createNotifier } from "./notifier.js";
 import { PackBridge } from "./pack-bridge.js";
+import { purgeExpiredRecords } from "./purge.js";
 import { RiskMonitor } from "./risk-monitor.js";
 import { CycleScheduler } from "./scheduler.js";
 import { validateStartup } from "./startup.js";
+import { acquireWorkerLock } from "./worker-lock.js";
 
 const logger = createLogger();
 
@@ -38,6 +40,57 @@ if (offline) {
   const result = await pipeline.runCycle();
   console.log(JSON.stringify(result, null, 2));
 } else {
+  await acquireWorkerLock();
+
+  const timers: NodeJS.Timeout[] = [];
+  const inFlight = new Set<Promise<unknown>>();
+  let stopRequested = false;
+  let markStarted: () => void = () => {};
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+
+  const run = (task: () => Promise<unknown>, failureMessage: string): void => {
+    const promise = task()
+      .catch((error: unknown) => {
+        logger.error(
+          { error: error instanceof Error ? error.message : String(error) },
+          failureMessage,
+        );
+      })
+      .finally(() => inFlight.delete(promise));
+    inFlight.add(promise);
+  };
+
+  // Let in-flight order and risk work finish before exiting.
+  const shutdown = async (): Promise<void> => {
+    if (stopRequested) {
+      return;
+    }
+    stopRequested = true;
+    logger.info("Worker stop requested");
+    await started;
+    timers.forEach(clearInterval);
+    scheduler.stop();
+    while (inFlight.size > 0 || scheduler.busy) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    logger.info("Worker stopped");
+    process.exit(0);
+  };
+
+  // Present only when the dashboard control service started this worker.
+  if (process.send !== undefined) {
+    process.on("message", (message: { type?: string }) => {
+      if (message?.type === "shutdown") {
+        void shutdown();
+      }
+    });
+    process.on("disconnect", () => void shutdown());
+    process.on("SIGINT", () => void shutdown());
+    process.on("SIGTERM", () => void shutdown());
+  }
+
   const pipeline = createLivePipeline(startup.config, startup.environment);
   const { rpc, broker } = pipeline.options;
   if (rpc === undefined || broker === undefined) {
@@ -77,24 +130,33 @@ if (offline) {
 
   await riskMonitor.tick();
   await executionService.tick();
-  setInterval(() => {
-    void executionService.tick().catch((error: unknown) => {
-      logger.error(
-        { error: error instanceof Error ? error.message : String(error) },
-        "Execution cycle failed",
-      );
-    });
-  }, 1_000);
-  setInterval(() => {
-    void riskMonitor.tick().catch((error: unknown) => {
-      logger.error(
-        { error: error instanceof Error ? error.message : String(error) },
-        "Daily risk cycle failed",
-      );
-    });
-  }, 30_000);
+  timers.push(
+    setInterval(
+      () => run(() => executionService.tick(), "Execution cycle failed"),
+      1_000,
+    ),
+    setInterval(
+      () => run(() => riskMonitor.tick(), "Daily risk cycle failed"),
+      30_000,
+    ),
+  );
 
-  new CycleScheduler(pipeline, startup.config, {
+  const purge = async (): Promise<void> => {
+    const purged = await purgeExpiredRecords(
+      rpc,
+      startup.config,
+      startup.environment,
+    );
+    if (purged !== null) {
+      logger.info({ purged }, "Record purge completed");
+    }
+  };
+  run(purge, "Record purge failed");
+  timers.push(
+    setInterval(() => run(purge, "Record purge failed"), 60 * 60 * 1_000),
+  );
+
+  const scheduler = new CycleScheduler(pipeline, startup.config, {
     maintenance: async () => {
       await riskMonitor.tick();
       await cardService.expirePendingCards();
@@ -102,5 +164,8 @@ if (offline) {
     onCycle: async (result) => {
       await cardService.processCycle(result);
     },
-  }).start();
+  });
+  scheduler.start();
+  markStarted();
+  process.send?.({ type: "ready" });
 }

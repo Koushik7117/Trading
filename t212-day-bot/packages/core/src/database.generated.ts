@@ -455,6 +455,16 @@ export type Database = {
         Args: Record<never, never>;
         Returns: boolean;
       };
+      rpc_purge_expired_records: {
+        Args: {
+          p_environment: string;
+          p_audit_log_days: number | null;
+          p_approvals_days: number | null;
+          p_execution_intents_days: number | null;
+          p_expired_cards_days: number | null;
+        };
+        Returns: Json;
+      };
       rpc_log_event: {
         Args: {
           p_event_type: string;

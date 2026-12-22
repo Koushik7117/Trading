@@ -56,6 +56,10 @@ export class CycleScheduler {
     );
   }
 
+  get busy(): boolean {
+    return this.#cycleRunning;
+  }
+
   stop(): void {
     this.#task?.stop();
     this.#task = undefined;

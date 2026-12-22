@@ -1,5 +1,6 @@
 export { createBrowserRpcApi } from "./rpc.js";
 export type { BrowserRpcApi } from "./rpc.js";
+export type { BotConfig } from "./config.js";
 export type {
   AuditLogRow,
   Database,

@@ -17,6 +17,7 @@
     "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings=0",
     "test": "npm run build --workspaces --if-present && node node_modules/vitest/vitest.mjs run",
     "format": "node node_modules/prettier/bin/prettier.cjs --write .",
+    "control": "npm run build --workspace @t212/core && npm run build --workspace @t212/t212 && npm run build --workspace @t212/worker && npm run control --workspace @t212/worker",
     "go-live:check": "npm run build --workspace @t212/core && node scripts/go-live-check.mjs",
     "configure-owner": "npm run build --workspace @t212/core && node scripts/configure-owner.mjs",
     "t212:sync-instruments": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/sync-instruments.ps1",
