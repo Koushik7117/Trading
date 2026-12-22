@@ -22,6 +22,7 @@ import { formatNewYorkTime } from "./scheduler.js";
 const logger = createLogger();
 const maximumQuoteAgeMs = 120_000;
 const quoteFutureToleranceMs = 30_000;
+const stopPreparationRetryMs = 30_000;
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -68,6 +69,7 @@ export class ExecutionService {
   #running = false;
   #bypassSafetyChecks = false;
   readonly #cancelRequested = new Map<string, number>();
+  readonly #stopPreparationRetryAt = new Map<string, number>();
   readonly #intentionalStopCancellations = new Set<number>();
   readonly #alertedErrors = new Set<string>();
   readonly #unknownHandled = new Set<string>();
@@ -531,6 +533,7 @@ export class ExecutionService {
         await this.#recordOrder(card, intent, order, "pending");
       }
       if (
+        intent.order_type !== "stop" &&
         now.getTime() - Date.parse(intent.created_at) >=
         this.config.order.executionTimeoutSeconds * 1000
       ) {
@@ -640,22 +643,35 @@ export class ExecutionService {
       );
       return;
     }
+    if (Date.now() < (this.#stopPreparationRetryAt.get(card.id) ?? 0)) {
+      return;
+    }
     let intent: ExecutionIntentRow;
     let ticker: string;
     let quantity: number;
     try {
+      const entries = (
+        await this.rpc.getOrders(card.id, 100, this.environment)
+      ).filter(
+        (order) => order.order_type === "entry" && order.status === "filled",
+      );
+      if (entries.length !== 1 || entries[0]!.quantity <= 0) {
+        throw new Error(
+          "The confirmed entry quantity could not be reconciled.",
+        );
+      }
+      quantity = entries[0]!.quantity;
       const positions = await this.broker.getPositions();
       ticker = this.broker.toT212Ticker(card.ticker);
       const position = positions.find(
         (item) => item.instrument.ticker.toUpperCase() === ticker,
       );
-      quantity = Math.min(
-        card.quantity,
-        Math.max(0, position?.quantityAvailableForTrading ?? 0),
-      );
-      if (quantity <= 0) {
+      if (
+        position === undefined ||
+        position.quantityAvailableForTrading < quantity
+      ) {
         throw new Error(
-          "The filled entry could not be matched to an available position.",
+          "The filled entry could not be matched to a fully available position.",
         );
       }
 
@@ -674,7 +690,12 @@ export class ExecutionService {
         throw new Error(`Stop intent RPC returned no intent for ${card.id}.`);
       }
       intent = createdIntent;
+      this.#stopPreparationRetryAt.delete(card.id);
     } catch (error) {
+      this.#stopPreparationRetryAt.set(
+        card.id,
+        Date.now() + stopPreparationRetryMs,
+      );
       await this.#safetyFailure(
         card,
         `Protective-stop preparation failed: ${errorMessage(error)}`,

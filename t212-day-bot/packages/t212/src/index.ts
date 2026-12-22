@@ -609,7 +609,9 @@ export class Trading212Client {
       case "/equity/positions":
         return 1_000;
       default:
-        return /^\/equity\/orders\/\d+$/.test(endpoint) ? 1_000 : 0;
+        return /^\/equity\/orders\/\d+$/.test(endpoint)
+          ? 1_000 + rateLimitSafetyMarginMs
+          : 0;
     }
   }
 

@@ -189,8 +189,14 @@ size, and pending-order conflicts before submission. Broker writes are never
 automatically retried: a durable execution intent is stored first, and
 uncertain submissions halt the day and require reconciliation rather than a
 blind resend. Approved entries are polled at one-second-or-slower intervals;
-unfilled orders are cancelled at `order.executionTimeoutSeconds`. A confirmed
-entry fill is followed by a protective stop. Target, flat-by-close, and
+unfilled entry and exit orders are cancelled at `order.executionTimeoutSeconds`;
+protective stops are not subject to that timeout. The worker immediately
+attempts a protective stop for the confirmed entry quantity. If preparation
+fails, it alerts and retries preparation no sooner than 30 seconds later while
+the worker remains running. A restart resets that retry delay. Uncertain broker
+submissions are reconciled rather than retried. A cancelled or rejected stop
+requires manual reconciliation; restarting the worker does not recreate it.
+Target, flat-by-close, and
 emergency flatten actions are separate sell cards and still require explicit
 approval.
 

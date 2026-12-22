@@ -10,7 +10,8 @@
       "orb",
       "breakout_20d",
       "bull_flag",
-      "oversold"
+      "reclaim_ma20",
+      "oversold_bounce"
     ]
   },
   "watchlist": {

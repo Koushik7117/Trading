@@ -372,6 +372,26 @@ describe("Trading212Client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("spaces order-status reads across IDs with a rate-limit margin", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        new Response(JSON.stringify(readFixture("order-by-id.json"))),
+      );
+    const client = makeClient();
+    const first = client.getOrderById(42);
+    const second = client.getOrderById(43);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_249);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([first, second]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("shares a 429 cooldown with queued reads while preserving request ordering", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));

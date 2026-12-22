@@ -3,6 +3,7 @@ import type {
   BotRpcApi,
   DayStateRow,
   ExecutionIntentRow,
+  OrderRow,
   TradeCardRow,
 } from "@t212/core";
 import type { T212Order, T212Position } from "@t212/t212";
@@ -137,6 +138,20 @@ const stopOrder: T212Order = {
   status: "NEW",
   stopPrice: 90,
   type: "STOP",
+};
+
+const filledEntry: OrderRow = {
+  id: "order-id",
+  card_id: cardId,
+  broker_order_id: "42",
+  order_type: "entry",
+  status: "filled",
+  side: "buy",
+  quantity: 1,
+  fill_price: 100,
+  created_at: now.toISOString(),
+  updated_at: now.toISOString(),
+  filled_at: now.toISOString(),
 };
 
 function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
@@ -312,7 +327,7 @@ describe("execution service", () => {
       broker,
       makePack(),
       cardActions,
-      config,
+      { ...config, risk: { ...config.risk, maxSharesPerTrade: 2 } },
       "live",
     );
 
@@ -372,6 +387,7 @@ describe("execution service", () => {
         return [updated];
       },
       recordOrder,
+      getOrders: async (id) => (id === card.id ? [filledEntry] : []),
     });
     const broker = {
       ...makeBroker(),
@@ -427,6 +443,149 @@ describe("execution service", () => {
     );
   });
 
+  it("retries unavailable stop preparation after 30 seconds for the confirmed fill quantity", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    try {
+      const card = { ...makeCard("entry_filled"), quantity: 6 };
+      let available = 3;
+      const broker = {
+        ...makeBroker(),
+        getPositions: vi.fn(async () => [
+          { ...position, quantity: 4, quantityAvailableForTrading: available },
+        ]),
+        placeStopOrder: vi.fn(async () => ({ ...stopOrder, quantity: -4 })),
+      };
+      const beginExecutionIntent = vi.fn(async (args) => [
+        makeIntent("stop", "intent-stop", {
+          ticker: args.p_ticker,
+          side: args.p_side,
+          quantity: args.p_quantity,
+          orderKind: args.p_order_kind,
+          limitPrice: args.p_limit_price,
+          stopPrice: args.p_stop_price,
+        }),
+      ]);
+      const notifyAlert = vi.fn(async () => undefined);
+      const service = new ExecutionService(
+        makeRpc({
+          getExecutionCards: async () => [card],
+          getOrders: async () => [{ ...filledEntry, quantity: 4 }],
+          beginExecutionIntent,
+          updateExecutionIntent: async (args) => [
+            {
+              ...makeIntent("stop", "intent-stop", {
+                ticker: "TSLA_US_EQ",
+                side: "sell",
+                quantity: 4,
+                orderKind: "stop",
+                limitPrice: null,
+                stopPrice: 90,
+              }),
+              status: args.p_status,
+              broker_order_id: args.p_broker_order_id,
+            },
+          ],
+        }),
+        broker,
+        makePack(),
+        { ...cardActions, notifyAlert },
+        config,
+        "demo",
+      );
+
+      await service.tick(now);
+      expect(notifyAlert).toHaveBeenCalledWith(
+        "Execution safety failure",
+        expect.stringContaining("fully available position"),
+      );
+      expect(beginExecutionIntent).not.toHaveBeenCalled();
+      expect(broker.placeStopOrder).not.toHaveBeenCalled();
+
+      available = 4;
+      vi.setSystemTime(now.getTime() + 29_999);
+      await service.tick(new Date(Date.now()));
+      expect(beginExecutionIntent).not.toHaveBeenCalled();
+
+      vi.setSystemTime(now.getTime() + 30_000);
+      await service.tick(new Date(Date.now()));
+      expect(beginExecutionIntent).toHaveBeenCalledOnce();
+      expect(broker.placeStopOrder).toHaveBeenCalledExactlyOnceWith({
+        ticker: "TSLA_US_EQ",
+        quantity: -4,
+        stopPrice: 90,
+        timeValidity: "DAY",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit a stop without a confirmed entry in the order ledger", async () => {
+    const broker = makeBroker();
+    const notifyAlert = vi.fn(async () => undefined);
+    const service = new ExecutionService(
+      makeRpc({ getExecutionCards: async () => [makeCard("entry_filled")] }),
+      broker,
+      makePack(),
+      { ...cardActions, notifyAlert },
+      config,
+      "demo",
+    );
+
+    await service.tick(now);
+
+    expect(broker.placeStopOrder).not.toHaveBeenCalled();
+    expect(notifyAlert).toHaveBeenCalledWith(
+      "Execution safety failure",
+      expect.stringContaining("confirmed entry quantity could not be reconciled"),
+    );
+  });
+
+  it.each(["entry", "stop"] as const)(
+    "applies the execution timeout appropriately to a pending %s order",
+    async (orderType) => {
+      const isStop = orderType === "stop";
+      const card = makeCard(isStop ? "protected" : "executing");
+      const intent = {
+        ...makeIntent(orderType, `intent-${orderType}`, {
+          ticker: "TSLA_US_EQ",
+          side: isStop ? "sell" : "buy",
+          quantity: 1,
+          orderKind: isStop ? "stop" : "limit",
+          limitPrice: isStop ? null : 100,
+          stopPrice: isStop ? 90 : null,
+        }),
+        created_at: new Date(now.getTime() - 3_600_000).toISOString(),
+        status: "submitted",
+        broker_order_id: isStop ? "43" : "42",
+      };
+      const broker = {
+        ...makeBroker(),
+        getOrderById: vi.fn(async () =>
+          isStop
+            ? stopOrder
+            : { ...entryOrder, status: "NEW", filledQuantity: 0 },
+        ),
+      };
+      const service = new ExecutionService(
+        makeRpc({
+          getExecutionCards: async () => [card],
+          getExecutionIntents: async () => [intent],
+        }),
+        broker,
+        makePack(),
+        cardActions,
+        config,
+        "demo",
+      );
+
+      await service.tick(now);
+
+      expect(broker.cancelOrder).toHaveBeenCalledTimes(isStop ? 0 : 1);
+    },
+  );
+
   it("does not halt the day when canceled stops are intentionally canceled with safety checks bypassed", async () => {
     const card = makeCard("protected");
     const stopIntent = {
@@ -470,6 +629,7 @@ describe("execution service", () => {
     await service.tick(now);
 
     expect(haltDay).not.toHaveBeenCalled();
+    expect(broker.placeStopOrder).not.toHaveBeenCalled();
   });
 
   it("reconciles an unknown submission without resending the non-idempotent order", async () => {
