@@ -59,6 +59,8 @@ current trading day. Candidates are checked through the vendored
 scanner, news, entry, exit, time-machine, budget, and risk tools; this phase
 produces candidate proposals. In the live worker, proposals become approval
 cards; orders are handled only by the Phase 5 executor after approval.
+The Config tab's recent worker log shows the ticker, setup, stage, and error
+message when a candidate processing step fails.
 
 To exercise the full fixture pipeline without Supabase, broker credentials, or
 network access:

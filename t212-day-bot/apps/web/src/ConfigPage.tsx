@@ -529,7 +529,7 @@ function WorkerPanel({
   );
 }
 
-function formatLogLine(line: string): string {
+export function formatLogLine(line: string): string {
   try {
     const entry = JSON.parse(line) as {
       time: number;
@@ -537,11 +537,20 @@ function formatLogLine(line: string): string {
       msg: string;
       error?: string;
       reason?: string;
+      err?: { message?: string };
+      ticker?: string;
+      setup?: string;
+      stage?: string;
     };
     const level =
       entry.level >= 50 ? "ERROR" : entry.level >= 40 ? "WARN" : "INFO";
-    const detail = entry.error ?? entry.reason;
-    return `${new Date(entry.time).toLocaleTimeString()} ${level} ${entry.msg}${detail ? `: ${detail}` : ""}`;
+    const detail = entry.error ?? entry.reason ?? entry.err?.message;
+    const context = [
+      entry.ticker && `ticker=${entry.ticker}`,
+      entry.setup && `setup=${entry.setup}`,
+      entry.stage && `stage=${entry.stage}`,
+    ].filter(Boolean);
+    return `${new Date(entry.time).toLocaleTimeString()} ${level} ${entry.msg}${context.length ? ` [${context.join(", ")}]` : ""}${detail ? `: ${detail}` : ""}`;
   } catch {
     return line;
   }
