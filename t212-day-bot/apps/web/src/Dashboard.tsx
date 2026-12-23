@@ -688,9 +688,11 @@ export function TodayPage({
                         <td>
                           <span
                             className={
-                              position.unrealized_pnl < 0
-                                ? "negative"
-                                : undefined
+                              position.unrealized_pnl > 0
+                                ? "positive"
+                                : position.unrealized_pnl < 0
+                                  ? "negative"
+                                  : undefined
                             }
                           >
                             {formatMoney(

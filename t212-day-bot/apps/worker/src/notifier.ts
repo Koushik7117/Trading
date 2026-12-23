@@ -63,7 +63,8 @@ export class EmailNotifier implements Notifier {
     const pass = requiredEnvironmentValue(environment, "SMTP_PASS");
     const ownerEmail = requiredEnvironmentValue(environment, "OWNER_EMAIL");
     const rejectUnauthorized =
-      environment.SMTP_TLS_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false";
+      environment.SMTP_TLS_REJECT_UNAUTHORIZED?.trim().toLowerCase() !==
+      "false";
     const transport = nodemailer.createTransport({
       host,
       port,
@@ -89,24 +90,34 @@ export class EmailNotifier implements Notifier {
     const headlineText = extractHeadlines(card.headlines)
       .map((headline) => `- ${headline.title} (${headline.source})`)
       .join("\n");
+    const details: [string, string][] = [
+      ["Reference price", formatMoney(card.reference_price)],
+      [
+        "Entry",
+        `${card.entry_type}${card.limit_price === null ? "" : ` at ${formatMoney(card.limit_price)}`}`,
+      ],
+      ["Stop", formatMaybeMoney(card.stop_price)],
+      ["Target", formatMaybeMoney(card.target_price)],
+      ["Maximum loss", `£${card.max_loss_gbp.toFixed(2)}`],
+      ["Time Machine target odds", formatMaybeOdds(card.time_machine_odds)],
+      ["Setup", card.setup_name],
+      [
+        "Expires",
+        card.expires_at === null ? "unknown" : formatEmailDate(card.expires_at),
+      ],
+    ];
     const text = [
       `${environment} trade approval requested`,
       `${card.side.toUpperCase()} ${card.quantity} ${card.ticker}`,
-      `Reference price: ${formatMoney(card.reference_price)}`,
-      `Entry: ${card.entry_type}${card.limit_price === null ? "" : ` at ${formatMoney(card.limit_price)}`}`,
-      `Stop: ${formatMaybeMoney(card.stop_price)}`,
-      `Target: ${formatMaybeMoney(card.target_price)}`,
-      `Maximum loss: £${card.max_loss_gbp.toFixed(2)}`,
-      `Time Machine target odds: ${formatMaybeOdds(card.time_machine_odds)}`,
-      `Setup: ${card.setup_name}`,
-      `Expires: ${card.expires_at ?? "unknown"}`,
       "",
-      "Review and decide on the authenticated approval page:",
-      `Approve page: ${approveUrl}`,
-      `Reject page: ${rejectUrl}`,
+      "Trade details:",
+      ...details.map(([label, value]) => `${label}\t${value}`),
       "",
       headlineText ? `Top headlines:\n${headlineText}\n` : "",
       "This software reads delayed public data and does arithmetic; it is not financial advice. Most day traders lose money.",
+      "",
+      `\u2713 Approve: ${approveUrl}`,
+      `\u2717 Reject: ${rejectUrl}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -115,23 +126,23 @@ export class EmailNotifier implements Notifier {
     const headlinesHtml = headlines.length
       ? `<ul>${headlines.map((headline) => `<li>${escapeHtml(headline.title)} (${escapeHtml(headline.source)})</li>`).join("")}</ul>`
       : "<p>No headlines were returned.</p>";
+    const detailsHtml = details
+      .map(
+        ([label, value]) =>
+          `<tr><th scope="row" style="padding:10px 12px;border-bottom:1px solid #d8e0e6;text-align:left;color:#536572;font-weight:600">${escapeHtml(label)}</th><td style="padding:10px 12px;border-bottom:1px solid #d8e0e6;text-align:right;color:#18232d">${escapeHtml(value)}</td></tr>`,
+      )
+      .join("");
     const html = `<main style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#18232d">
-      <h1>[${escapeHtml(environment)}] Trade approval requested</h1>
-      <p><strong>${escapeHtml(card.side.toUpperCase())} ${escapeHtml(String(card.quantity))} ${escapeHtml(card.ticker)}</strong></p>
-      <dl>
-        <dt>Reference price</dt><dd>${escapeHtml(formatMoney(card.reference_price))}</dd>
-        <dt>Entry</dt><dd>${escapeHtml(card.entry_type)}${card.limit_price === null ? "" : ` at ${escapeHtml(formatMoney(card.limit_price))}`}</dd>
-        <dt>Stop</dt><dd>${escapeHtml(formatMaybeMoney(card.stop_price))}</dd>
-        <dt>Target</dt><dd>${escapeHtml(formatMaybeMoney(card.target_price))}</dd>
-        <dt>Maximum loss</dt><dd>£${card.max_loss_gbp.toFixed(2)}</dd>
-        <dt>Time Machine target odds</dt><dd>${escapeHtml(formatMaybeOdds(card.time_machine_odds))}</dd>
-        <dt>Setup</dt><dd>${escapeHtml(card.setup_name)}</dd>
-        <dt>Expires</dt><dd>${escapeHtml(card.expires_at ?? "unknown")}</dd>
-      </dl>
+      <h1 style="margin:0 0 16px;font-size:24px;color:#18232d">[${escapeHtml(environment)}] Trade approval requested</h1>
+      <p style="margin:0 0 24px;padding:18px 20px;border-radius:8px;background:#d9f99d;color:#173b08;font-size:30px;font-weight:700;line-height:1.2;text-align:center">${escapeHtml(card.side.toUpperCase())} ${escapeHtml(String(card.quantity))} ${escapeHtml(card.ticker)}</p>
+      <h2 style="margin:0 0 8px;font-size:18px">Trade details</h2>
+      <table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 24px">${detailsHtml}</table>
       <h2>Top headlines</h2>${headlinesHtml}
-      <p><a href="${escapeHtml(approveUrl)}">Review approval</a></p>
-      <p><a href="${escapeHtml(rejectUrl)}">Review rejection</a></p>
       <p>This software reads delayed public data and does arithmetic; it is not financial advice. Most day traders lose money.</p>
+      <p style="margin:28px 0 0">
+        <a href="${escapeHtml(approveUrl)}" style="display:inline-block;margin:0 10px 8px 0;padding:13px 18px;border-radius:6px;background:#16834b;color:#ffffff;font-size:16px;font-weight:700;text-decoration:none">&#10003; Approve</a>
+        <a href="${escapeHtml(rejectUrl)}" style="display:inline-block;margin:0 0 8px;padding:13px 18px;border-radius:6px;background:#b42332;color:#ffffff;font-size:16px;font-weight:700;text-decoration:none">&#10007; Reject</a>
+      </p>
     </main>`;
 
     try {
@@ -268,6 +279,27 @@ function formatMoney(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
+function formatEmailDate(value: string): string {
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) {
+    return value;
+  }
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+    minute: "2-digit",
+    month: "2-digit",
+    second: "2-digit",
+    timeZone: "Europe/London",
+    year: "numeric",
+  }).formatToParts(timestamp);
+  const values = Object.fromEntries(
+    parts.map(({ type, value: part }) => [type, part]),
+  );
+  return `${values.day}-${values.month}-${values.year} ${values.hour}:${values.minute}:${values.second}`;
+}
+
 function formatMaybeMoney(value: number | null): string {
   return value === null ? "Not set" : formatMoney(value);
 }
@@ -289,9 +321,7 @@ function escapeHtml(value: string): string {
   });
 }
 
-function extractHeadlines(
-  value: Json,
-): { title: string; source: string }[] {
+function extractHeadlines(value: Json): { title: string; source: string }[] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -305,7 +335,8 @@ function extractHeadlines(
     ) {
       headlines.push({
         title: item.title,
-        source: typeof item.source === "string" ? item.source : "Unknown source",
+        source:
+          typeof item.source === "string" ? item.source : "Unknown source",
       });
     }
   }

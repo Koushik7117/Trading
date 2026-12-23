@@ -415,6 +415,10 @@ td {
 }
 
 .current-price {
+  color: #f0c674;
+}
+
+.positive {
   color: #7de0b2;
 }
 

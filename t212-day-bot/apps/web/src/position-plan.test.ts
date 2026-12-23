@@ -167,6 +167,7 @@ describe("position plan", () => {
       "<td>£16.00</td>",
       "<td>10.00%</td>",
       '<span class="current-price">US$110.00</span>',
+      '<span class="positive">US$20.00</span>',
     ]) {
       expect(markup).toContain(text);
     }

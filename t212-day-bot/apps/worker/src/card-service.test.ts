@@ -392,11 +392,28 @@ describe("email notifier", () => {
     );
 
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.subject).toContain("[DEMO]");
-    expect(sent[0]?.text).toContain("Approve page:");
-    expect(sent[0]?.text).toContain("Reject page:");
-    expect(sent[0]?.html).toContain("&lt;Breakout&gt; &amp; news");
-    expect(sent[0]?.html).toContain("not financial advice");
+    const message = sent[0];
+    expect(message?.subject).toContain("[DEMO]");
+    const html = message?.html;
+    if (typeof html !== "string") {
+      throw new Error("Expected the approval email to contain HTML.");
+    }
+    expect(message?.text).toContain("Expires\t19-10-2026 15:20:00");
+    expect(message?.text).toContain("\u2713 Approve:");
+    expect(message?.text).toContain("\u2717 Reject:");
+    expect(html).toContain(">BUY 1 TSLA</p>");
+    expect(html).toContain('<table role="presentation"');
+    expect(html).toContain("19-10-2026 15:20:00");
+    expect(html).toContain("&#10003; Approve");
+    expect(html).toContain("&#10007; Reject");
+    expect(html).toContain("&lt;Breakout&gt; &amp; news");
+    expect(html).toContain("not financial advice");
+    expect(html.lastIndexOf("Approve")).toBeGreaterThan(
+      html.indexOf("not financial advice"),
+    );
+    expect(html.lastIndexOf("Reject")).toBeGreaterThan(
+      html.indexOf("not financial advice"),
+    );
   });
 
   it("sends safety alerts with an environment label", async () => {

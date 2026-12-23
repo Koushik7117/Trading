@@ -18,14 +18,14 @@
     "source": "supabase"
   },
   "card": {
-    "expiryMinutes": 5,
+    "expiryMinutes": 8,
     "maxPriceDriftPct": 2
   },
   "risk": {
     "dailyLossLimitGbp": 50,
     "softLimitPct": 70,
     "maxLossPerTradeGbp": 15,
-    "maxTradesPerDay": 6,
+    "maxTradesPerDay": 8,
     "maxPositionGbp": 1000,
     "maxSharesPerTrade": 100,
     "minRewardRisk": 1
