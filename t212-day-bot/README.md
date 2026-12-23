@@ -90,6 +90,8 @@ The client uses `T212_API_KEY_DEMO` and `T212_API_SECRET_DEMO` by default.
 instruments; it does not place or modify orders. The client validates API
 responses, observes rate-limit headers, and caches the instrument list. Live
 mode remains guarded by both `T212_ENV=live` and `T212_ALLOW_LIVE=true`.
+The executor refreshes the instrument cache when it expires, before processing
+active cards. If the refresh fails, execution pauses and reports the error.
 
 Trading 212's account-summary limit is one request per five seconds and is
 shared by all API keys for the same account. Avoid running other integrations
@@ -195,7 +197,7 @@ the notifier is implemented. No chat-based approval is supported.
 
 The worker claims only approved, unexpired cards. It rechecks the kill switch,
 daily halt and trade limit, card fingerprint, price freshness/drift, position
-size, and pending-order conflicts before submission. Broker writes are never
+size, and pending-order conflicts before submission. Order submissions are never
 automatically retried: a durable execution intent is stored first, and
 uncertain submissions halt the day and require reconciliation rather than a
 blind resend. Approved entries are polled at one-second-or-slower intervals;
@@ -211,6 +213,19 @@ requires manual reconciliation; restarting the worker does not recreate it.
 Target, flat-by-close, and
 emergency flatten actions are separate sell cards and still require explicit
 approval.
+
+An approved exit first cancels only matching, ledger-known protective stops.
+The worker checks the broker's active orders and history until cancellation is
+confirmed, including after a restart; it will not sell while a stop's outcome is
+unknown or while the position is unavailable. It alerts if reconciliation is
+delayed, and may repeat the cancellation request if the broker still reports
+the stop as active. If approval expires during preparation, no sell is sent;
+the stop may still cancel, so review the position and stop before approving a
+new exit. A stop that fills or partially fills during cancellation also blocks
+the original exit. These checks apply
+even when optional safety checks are disabled. An error on one card is reported
+without preventing unrelated exits from being processed in the same cycle;
+new entries remain subject to safety halts.
 
 The daily risk monitor runs every 30 seconds and before scans. It records
 current account equity against the New York trading-day baseline and includes

@@ -7,6 +7,7 @@ import type {
   TradeCardRow,
 } from "@t212/core";
 import type { T212HistoricalOrder, T212Order, T212Position } from "@t212/t212";
+import { T212ApiError } from "@t212/t212";
 import { describe, expect, it, vi } from "vitest";
 import { CandidateCardService, fingerprintOrder } from "./card-service.js";
 import { ExecutionService } from "./execution-service.js";
@@ -201,6 +202,7 @@ function makeRpc(overrides: Partial<BotRpcApi> = {}): BotRpcApi {
 function makeBroker() {
   return {
     cancelOrder: vi.fn(async () => undefined),
+    getInstruments: vi.fn(async () => []),
     getOrderById: vi.fn(async () => entryOrder),
     getOrderHistory: vi.fn(async () => []),
     getPendingOrders: vi.fn(async () => []),
@@ -244,7 +246,364 @@ const cardActions = {
   notifyAlert: async () => undefined,
 } satisfies Pick<CandidateCardService, "createExitCard" | "notifyAlert">;
 
+function makeExitScenario(safetyChecks: boolean, includeBroken = false) {
+  const parent = { ...makeCard("protected"), ticker: "AVGO" };
+  const exitFields = {
+    ticker: "AVGO",
+    side: "sell" as const,
+    quantity: 1,
+    entryType: "market" as const,
+    limitPrice: null,
+    stopPrice: null,
+    targetPrice: null,
+  };
+  const exit = {
+    ...makeCard("approved"),
+    id: "00000000-0000-4000-8000-000000000002",
+    ticker: "AVGO",
+    side: "sell",
+    entry_type: "market",
+    limit_price: null,
+    stop_price: null,
+    target_price: null,
+    fingerprint: fingerprintOrder(exitFields),
+  };
+  const stop = { ...stopOrder, ticker: "AVGO_US_EQ" };
+  const ledger = {
+    ...filledEntry,
+    broker_order_id: "43",
+    order_type: "stop",
+    status: "pending",
+    side: "sell",
+    fill_price: null,
+    filled_at: null,
+  };
+  const stopIntent = {
+    ...makeIntent("stop", "intent-stop", {
+      ticker: "AVGO_US_EQ",
+      side: "sell",
+      quantity: 1,
+      orderKind: "stop",
+      limitPrice: null,
+      stopPrice: 90,
+    }),
+    status: "submitted",
+    broker_order_id: "43",
+  };
+  const broken = {
+    ...makeCard("executing"),
+    id: "00000000-0000-4000-8000-000000000003",
+    ticker: "SMCI",
+    side: "sell",
+  };
+  const brokenIntent = {
+    ...makeIntent("exit", "broken-exit", {
+      ticker: "SMCI_US_EQ",
+      side: "sell",
+      quantity: 1,
+      orderKind: "market",
+      limitPrice: null,
+      stopPrice: null,
+    }),
+    card_id: broken.id,
+    status: "submitted",
+    broker_order_id: "99",
+  };
+  const intents: ExecutionIntentRow[] = includeBroken
+    ? [brokenIntent, stopIntent]
+    : [stopIntent];
+  let pending: T212Order[] = [stop];
+  let history: T212HistoricalOrder[] = [];
+  let available = 0;
+  const notifyAlert = vi.fn(async () => undefined);
+  const rpc = makeRpc({
+    getSafetyChecks: async () => safetyChecks,
+    getExecutionCards: async () =>
+      [broken, parent, exit].filter(
+        (card) =>
+          (card.id !== broken.id || includeBroken) &&
+          ["protected", "approved", "executing"].includes(card.status),
+      ),
+    getExecutionIntents: async (id = null) =>
+      intents.filter((intent) => id === null || intent.card_id === id),
+    getOrders: async (id = null) =>
+      id === null || id === parent.id ? [ledger] : [],
+    claimApprovedCard: async () => {
+      exit.status = "executing";
+      return [exit];
+    },
+    beginExecutionIntent: async (args) => {
+      const intent = {
+        ...makeIntent("exit", "intent-exit", {
+          ticker: args.p_ticker,
+          side: args.p_side,
+          quantity: args.p_quantity,
+          orderKind: args.p_order_kind,
+          limitPrice: args.p_limit_price,
+          stopPrice: args.p_stop_price,
+        }),
+        card_id: exit.id,
+      };
+      intents.push(intent);
+      return [intent];
+    },
+    updateExecutionIntent: async (args) => {
+      const intent = intents.find((item) => item.id === args.p_intent_id);
+      if (intent === undefined) throw new Error("Missing test intent.");
+      intent.status = args.p_status;
+      intent.broker_order_id = args.p_broker_order_id;
+      return [intent];
+    },
+    recordOrder: async (args) => {
+      if (args.p_order_type === "stop") {
+        ledger.status = args.p_status;
+        parent.status = args.p_status === "filled" ? "closed" : "failed";
+      }
+      return "order-id";
+    },
+    failTradeCard: async (id) => {
+      if (id === exit.id) exit.status = "failed";
+      return true;
+    },
+  });
+  const broker = {
+    ...makeBroker(),
+    toT212Ticker: vi.fn((ticker: string) =>
+      ticker.endsWith("_US_EQ") ? ticker : `${ticker}_US_EQ`,
+    ),
+    getPendingOrders: vi.fn(async () => pending),
+    getPositions: vi.fn(async () => [
+      {
+        ...position,
+        instrument: { ...position.instrument, ticker: "AVGO_US_EQ" },
+        quantityAvailableForTrading: available,
+      },
+    ]),
+    getOrderById: vi.fn(async (id: number) => {
+      if (id === 99) throw new Error("SMCI history unavailable");
+      if (pending.length > 0) return stop;
+      throw new T212ApiError("Not found", "demo", "/equity/orders/43", 404);
+    }),
+    getOrderHistory: vi.fn(async () => history),
+    placeMarketOrder: vi.fn(async () => ({
+      ...stop,
+      id: 44,
+      type: "MARKET",
+      status: "NEW",
+    })),
+  };
+  return {
+    parent,
+    exit,
+    ledger,
+    broker,
+    notifyAlert,
+    setPending: (orders: T212Order[]) => (pending = orders),
+    setHistory: (orders: T212HistoricalOrder[]) => (history = orders),
+    setAvailable: (quantity: number) => (available = quantity),
+    service: () =>
+      new ExecutionService(
+        rpc,
+        broker,
+        makePack(),
+        { ...cardActions, notifyAlert },
+        config,
+        "demo",
+      ),
+  };
+}
+
 describe("execution service", () => {
+  it.each([true, false])(
+    "applies entry safety after another card fails (safety checks %s)",
+    async (safetyChecks) => {
+      const broken = makeCard("executing");
+      const next = {
+        ...makeCard("approved"),
+        id: "00000000-0000-4000-8000-000000000002",
+      };
+      const brokenIntent = {
+        ...makeIntent("entry", "broken", {
+          ticker: "TSLA_US_EQ",
+          side: "buy",
+          quantity: 1,
+          orderKind: "limit",
+          limitPrice: 100,
+          stopPrice: null,
+        }),
+        status: "submitted",
+        broker_order_id: "42",
+      };
+      const nextIntent = {
+        ...brokenIntent,
+        id: "next",
+        card_id: next.id,
+        status: "submitting",
+        broker_order_id: null,
+      };
+      const broker = {
+        ...makeBroker(),
+        getOrderById: vi.fn(async (): Promise<T212Order> => {
+          throw new Error("unavailable order history");
+        }),
+        placeLimitOrder: vi.fn(async () => ({
+          ...entryOrder,
+          status: "NEW",
+          filledQuantity: 0,
+        })),
+      };
+      const service = new ExecutionService(
+        makeRpc({
+          getSafetyChecks: async () => safetyChecks,
+          getExecutionCards: async () => [broken, next],
+          getExecutionIntents: async () => [brokenIntent],
+          claimApprovedCard: async () => [{ ...next, status: "executing" }],
+          beginExecutionIntent: async () => [nextIntent],
+          updateExecutionIntent: async () => [
+            { ...nextIntent, status: "submitted", broker_order_id: "44" },
+          ],
+        }),
+        broker,
+        makePack(),
+        cardActions,
+        config,
+        "demo",
+      );
+
+      await expect(service.tick(now)).rejects.toThrow(
+        "unavailable order history",
+      );
+      expect(broker.getInstruments).toHaveBeenCalledOnce();
+      expect(broker.placeLimitOrder).toHaveBeenCalledTimes(
+        safetyChecks ? 0 : 1,
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "reconciles delayed stop history across a restart before selling (safety checks %s)",
+    async (safetyChecks) => {
+      const scenario = makeExitScenario(safetyChecks);
+      const first = scenario.service();
+      await first.tick(now);
+      expect(scenario.exit.status).toBe("executing");
+      expect(scenario.broker.cancelOrder).toHaveBeenCalledExactlyOnceWith(43);
+      expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+
+      scenario.setPending([]);
+      const restarted = scenario.service();
+      await restarted.tick(new Date(now.getTime() + 1_000));
+      await restarted.tick(new Date(now.getTime() + 17_000));
+      expect(scenario.ledger.status).toBe("pending");
+      expect(scenario.exit.status).toBe("executing");
+      expect(scenario.notifyAlert).toHaveBeenCalledWith(
+        "Execution worker error",
+        expect.stringContaining("not yet visible"),
+      );
+
+      expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+
+      scenario.setHistory([
+        {
+          order: { ...stopOrder, ticker: "AVGO_US_EQ", status: "CANCELLED" },
+          fill: null,
+        },
+      ]);
+      await restarted.tick(new Date(now.getTime() + 18_000));
+      expect(scenario.ledger.status).toBe("cancelled");
+      expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+      scenario.setAvailable(1);
+      await restarted.tick(new Date(now.getTime() + 19_000));
+      expect(scenario.broker.placeMarketOrder).toHaveBeenCalledExactlyOnceWith({
+        ticker: "AVGO_US_EQ",
+        quantity: -1,
+      });
+    },
+  );
+
+  it.each([true, false])(
+    "prepares the AVGO exit when another card fails (safety checks %s)",
+    async (safetyChecks) => {
+      const scenario = makeExitScenario(safetyChecks, true);
+      await expect(scenario.service().tick(now)).rejects.toThrow(
+        "SMCI history unavailable",
+      );
+      expect(scenario.broker.cancelOrder).toHaveBeenCalledExactlyOnceWith(43);
+      expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it("waits for a stop intent to be reconciled to its ledger order", async () => {
+    const scenario = makeExitScenario(false);
+    scenario.exit.status = "executing";
+    scenario.ledger.broker_order_id = "99";
+    await scenario.service().tick(now);
+    expect(scenario.broker.cancelOrder).not.toHaveBeenCalled();
+    expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+    expect(scenario.exit.status).toBe("executing");
+  });
+
+  it("does not sell after an exit expires while cancellation is unconfirmed", async () => {
+    const scenario = makeExitScenario(false);
+    const service = scenario.service();
+    await service.tick(now);
+    scenario.setPending([]);
+    await service.tick(new Date(now.getTime() + 60_000));
+    expect(scenario.exit.status).toBe("failed");
+    expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+    expect(scenario.notifyAlert).toHaveBeenCalledWith(
+      "Approved order blocked",
+      expect.stringContaining("Review the position and protective stop"),
+    );
+  });
+
+  it("does not sell the original quantity when the stop partially fills during cancellation", async () => {
+    const scenario = makeExitScenario(false);
+    const service = scenario.service();
+    await service.tick(now);
+    scenario.setPending([]);
+    scenario.setHistory([
+      {
+        order: {
+          ...stopOrder,
+          ticker: "AVGO_US_EQ",
+          status: "CANCELLED",
+          filledQuantity: -0.5,
+          filledValue: -50,
+        },
+        fill: null,
+      },
+    ]);
+
+    await expect(service.tick(new Date(now.getTime() + 1_000))).rejects.toThrow(
+      "filled while preparing an approved exit",
+    );
+    expect(scenario.ledger.status).toBe("filled");
+    expect(scenario.exit.status).toBe("failed");
+    expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+  });
+
+  it("does not cancel an unrecognized stop even with safety checks off", async () => {
+    const scenario = makeExitScenario(false);
+    scenario.setPending([{ ...stopOrder, id: 99, ticker: "AVGO_US_EQ" }]);
+    await expect(scenario.service().tick(now)).rejects.toThrow(
+      "not associated with an active card",
+    );
+    expect(scenario.broker.cancelOrder).not.toHaveBeenCalled();
+    expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+  });
+
+  it("does not submit an exit if instrument refresh fails", async () => {
+    const scenario = makeExitScenario(false);
+    scenario.broker.getInstruments.mockRejectedValue(
+      new Error("refresh failed"),
+    );
+    await expect(scenario.service().tick(now)).rejects.toThrow(
+      "refresh failed",
+    );
+    expect(scenario.broker.cancelOrder).not.toHaveBeenCalled();
+    expect(scenario.broker.placeMarketOrder).not.toHaveBeenCalled();
+  });
   it("halts and does not submit orders when the safety-check RPC is unavailable", async () => {
     const haltDay = vi.fn(async () => true);
     const getExecutionCards = vi.fn(async () => [makeCard("approved")]);
@@ -683,7 +1042,9 @@ describe("execution service", () => {
     expect(broker.placeStopOrder).not.toHaveBeenCalled();
     expect(notifyAlert).toHaveBeenCalledWith(
       "Execution safety failure",
-      expect.stringContaining("confirmed entry quantity could not be reconciled"),
+      expect.stringContaining(
+        "confirmed entry quantity could not be reconciled",
+      ),
     );
   });
 

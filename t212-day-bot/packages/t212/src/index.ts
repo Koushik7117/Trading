@@ -421,10 +421,7 @@ export class Trading212Client {
   }
 
   #getTickerMap(): UsTickerMap {
-    if (
-      this.#cachedInstruments === undefined ||
-      this.#cachedInstruments.expiresAt <= Date.now()
-    ) {
+    if (this.#cachedInstruments === undefined) {
       throw new TickerMapNotLoadedError();
     }
     return this.#cachedInstruments.tickerMap;

@@ -23,10 +23,8 @@ const logger = createLogger();
 const maximumQuoteAgeMs = 120_000;
 const quoteFutureToleranceMs = 30_000;
 const stopPreparationRetryMs = 30_000;
-
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
+const cancellationRetryMs = 5_000;
+const cancellationAlertMs = 15_000;
 
 type ExecutionRpc = Pick<
   BotRpcApi,
@@ -48,6 +46,7 @@ type ExecutionRpc = Pick<
 type ExecutionBroker = Pick<
   Trading212Client,
   | "cancelOrder"
+  | "getInstruments"
   | "getOrderById"
   | "getOrderHistory"
   | "getPendingOrders"
@@ -71,6 +70,7 @@ export class ExecutionService {
   readonly #cancelRequested = new Map<string, number>();
   readonly #stopPreparationRetryAt = new Map<string, number>();
   readonly #intentionalStopCancellations = new Set<number>();
+  readonly #exitCancellationStartedAt = new Map<string, number>();
   #pendingHalt: { tradeDate: string; reason: string } | undefined;
   readonly #alertedErrors = new Set<string>();
   readonly #unknownHandled = new Set<string>();
@@ -92,67 +92,111 @@ export class ExecutionService {
     this.#running = true;
     try {
       await this.#retryPendingHalt();
-      this.#bypassSafetyChecks =
-        !(await this.rpc.getSafetyChecks());
+      this.#bypassSafetyChecks = !(await this.rpc.getSafetyChecks());
       const cards = await this.rpc.getExecutionCards(this.environment);
       const intents = await this.rpc.getExecutionIntents();
       const intentsByCard = groupIntents(intents);
+      if (cards.length > 0) {
+        await this.broker.getInstruments();
+      }
 
+      const preparingExitTickers = new Set(
+        cards
+          .filter((card) => card.side === "sell" && card.status === "executing")
+          .map((card) => card.ticker.toUpperCase()),
+      );
+      const errors: unknown[] = [];
       for (const card of cards) {
-        const cardIntents = intentsByCard.get(card.id) ?? [];
-        if (card.status === "approved") {
-          if (cardIntents.length > 0) {
-            await this.#failClosed(
-              card,
-              "An approved card already has an execution intent.",
-              now,
-            );
-            continue;
-          }
-          await this.#executeApproved(card, now);
+        if (
+          errors.length > 0 &&
+          !this.#bypassSafetyChecks &&
+          card.status === "approved" &&
+          card.side === "buy"
+        ) {
           continue;
         }
-
-        if (card.status === "executing") {
-          const intent = findIntent(cardIntents, "entry", "exit");
-          if (intent === null) {
-            if (this.#bypassSafetyChecks) {
-              await this.#executeClaimed(card, now);
+        if (
+          preparingExitTickers.has(card.ticker.toUpperCase()) &&
+          (card.status === "protected" ||
+            (card.status === "entry_filled" &&
+              !(intentsByCard.get(card.id) ?? []).some(
+                (intent) => intent.order_type === "stop",
+              )))
+        ) {
+          continue;
+        }
+        try {
+          const cardIntents = intentsByCard.get(card.id) ?? [];
+          if (card.status === "approved") {
+            if (cardIntents.length > 0) {
+              await this.#failClosed(
+                card,
+                "An approved card already has an execution intent.",
+                now,
+              );
               continue;
             }
-            await this.#failClosed(
-              card,
-              "An executing card has no durable order intent.",
-              now,
-            );
+            await this.#executeApproved(card, now);
             continue;
           }
-          await this.#resumeIntent(card, intent, now);
-          continue;
-        }
 
-        if (card.status === "entry_filled") {
-          const stopIntent = findIntent(cardIntents, "stop");
-          if (stopIntent === null) {
-            await this.#placeProtectiveStop(card, now);
-          } else {
-            await this.#resumeIntent(card, stopIntent, now);
+          if (card.status === "executing") {
+            const intent = findIntent(cardIntents, "entry", "exit");
+            if (intent === null) {
+              if (card.side === "sell" || this.#bypassSafetyChecks) {
+                await this.#executeClaimed(card, now);
+                continue;
+              }
+              await this.#failClosed(
+                card,
+                "An executing card has no durable order intent.",
+                now,
+              );
+              continue;
+            }
+            await this.#resumeIntent(card, intent, now);
+            continue;
           }
-          continue;
-        }
 
-        if (card.status === "protected") {
-          const stopIntent = findIntent(cardIntents, "stop");
-          if (stopIntent === null) {
-            await this.#failClosed(
-              card,
-              "A protected card has no stop-order intent.",
-              now,
-            );
-          } else {
-            await this.#resumeIntent(card, stopIntent, now);
+          if (card.status === "entry_filled") {
+            const stopIntent = findIntent(cardIntents, "stop");
+            if (stopIntent === null) {
+              await this.#placeProtectiveStop(card, now);
+            } else {
+              await this.#resumeIntent(card, stopIntent, now);
+            }
+            continue;
           }
+
+          if (card.status === "protected") {
+            const stopIntent = findIntent(cardIntents, "stop");
+            if (stopIntent === null) {
+              await this.#failClosed(
+                card,
+                "A protected card has no stop-order intent.",
+                now,
+              );
+            } else {
+              await this.#resumeIntent(card, stopIntent, now);
+            }
+          }
+        } catch (error) {
+          logger.error(
+            { cardId: card.id, error: errorMessage(error) },
+            "Execution card failed",
+          );
+          errors.push(error);
+          await this.#handleUnexpectedError(error, now);
         }
+      }
+      if (errors.length === 1) {
+        throw errors[0];
+      }
+      if (errors.length > 1) {
+        throw new AggregateError(
+          errors,
+          `Multiple execution cards failed: ${errors.map(errorMessage).join("; ")}`,
+        );
       }
     } catch (error) {
       await this.#handleUnexpectedError(error, now);
@@ -198,8 +242,30 @@ export class ExecutionService {
       return;
     }
 
+    await this.#executeClaimed(claimed, now);
+  }
+
+  async #executeClaimed(card: TradeCardRow, now: Date): Promise<void> {
     if (card.side === "sell") {
-      await this.#cancelProtectiveStops(card, now);
+      if (
+        card.expires_at === null ||
+        !Number.isFinite(Date.parse(card.expires_at)) ||
+        Date.parse(card.expires_at) <= now.getTime()
+      ) {
+        this.#exitCancellationStartedAt.delete(card.id);
+        await this.#failClosed(
+          card,
+          "The approved exit expired during preparation. Review the position and protective stop before approving a new exit.",
+          now,
+        );
+        return;
+      }
+      if (!this.#exitCancellationStartedAt.has(card.id)) {
+        this.#exitCancellationStartedAt.set(card.id, now.getTime());
+      }
+      if (!(await this.#cancelProtectiveStops(card, now))) {
+        return;
+      }
       const ticker = this.broker.toT212Ticker(card.ticker);
       const positions = await this.broker.getPositions();
       const position = positions.find(
@@ -209,13 +275,14 @@ export class ExecutionService {
         position === undefined ||
         card.quantity > position.quantityAvailableForTrading
       ) {
-        await this.#failClosed(
-          claimed,
-          "The position is not available for the approved exit after protective stops were cancelled.",
+        await this.#waitForExit(
+          card,
+          "The position is not yet available for the approved exit after protective stop reconciliation.",
           now,
         );
         return;
       }
+      this.#exitCancellationStartedAt.delete(card.id);
     }
 
     const kind = card.side === "buy" ? card.entry_type : "market";
@@ -253,44 +320,6 @@ export class ExecutionService {
       return;
     }
 
-    const submitted = await this.#markSubmitted(intent, order.id);
-    await this.#processOrder(card, submitted, order, now);
-  }
-
-  async #executeClaimed(card: TradeCardRow, now: Date): Promise<void> {
-    const kind = card.side === "buy" ? card.entry_type : "market";
-    const intentRows = await this.rpc.beginExecutionIntent({
-      p_card_id: card.id,
-      p_order_type: card.side === "buy" ? "entry" : "exit",
-      p_ticker: this.broker.toT212Ticker(card.ticker),
-      p_side: card.side,
-      p_quantity: card.quantity,
-      p_order_kind: kind,
-      p_limit_price: kind === "limit" ? card.limit_price : null,
-      p_stop_price: null,
-    });
-    const intent = intentRows[0];
-    if (intent === undefined) {
-      throw new Error(`Intent RPC returned no intent for card ${card.id}.`);
-    }
-    const ticker = this.broker.toT212Ticker(intent.ticker);
-    const quantity =
-      intent.side === "sell" ? -intent.quantity : intent.quantity;
-    let order: T212Order;
-    try {
-      order =
-        kind === "limit"
-          ? await this.broker.placeLimitOrder({
-              ticker,
-              quantity,
-              limitPrice: requiredPositive(intent.limit_price, "limit price"),
-              timeValidity: "DAY",
-            })
-          : await this.broker.placeMarketOrder({ ticker, quantity });
-    } catch (error) {
-      await this.#handleSubmissionError(card, intent, error, now);
-      return;
-    }
     const submitted = await this.#markSubmitted(intent, order.id);
     await this.#processOrder(card, submitted, order, now);
   }
@@ -537,7 +566,7 @@ export class ExecutionService {
       if (
         intent.order_type !== "stop" &&
         now.getTime() - Date.parse(intent.created_at) >=
-        this.config.order.executionTimeoutSeconds * 1000
+          this.config.order.executionTimeoutSeconds * 1000
       ) {
         await this.#requestCancellation(card, intent, order, now);
       }
@@ -723,79 +752,122 @@ export class ExecutionService {
     await this.#processOrder(card, submitted, order, now);
   }
 
-  async #cancelProtectiveStops(card: TradeCardRow, now: Date): Promise<void> {
+  async #cancelProtectiveStops(
+    card: TradeCardRow,
+    now: Date,
+  ): Promise<boolean> {
     const ticker = this.broker.toT212Ticker(card.ticker);
-    const [pendingOrders, ledgerOrders, activeCards] = await Promise.all([
+    const [pendingOrders, activeCards, intents] = await Promise.all([
       this.broker.getPendingOrders(),
-      this.rpc.getOrders(null, 500, this.environment),
       this.rpc.getExecutionCards(this.environment),
+      this.rpc.getExecutionIntents(),
     ]);
-    const activeCardIds = new Set(activeCards.map((candidate) => candidate.id));
-    const knownStops = new Map(
-      ledgerOrders
+    const parents = new Map(
+      activeCards
         .filter(
-          (order) =>
-            order.order_type === "stop" &&
-            order.status === "pending" &&
-            order.side === "sell" &&
-            activeCardIds.has(order.card_id),
+          (candidate) =>
+            candidate.side === "buy" &&
+            candidate.ticker.toUpperCase() === card.ticker.toUpperCase(),
         )
-        .map((order) => [order.broker_order_id, order]),
+        .map((candidate) => [candidate.id, candidate]),
     );
-    const stops = pendingOrders.filter(
+    const ledgerOrders = (
+      await Promise.all(
+        [...parents.keys()].map((id) =>
+          this.rpc.getOrders(id, 100, this.environment),
+        ),
+      )
+    ).flat();
+    const unreconciledStop = intents.find(
+      (intent) =>
+        parents.has(intent.card_id) &&
+        intent.order_type === "stop" &&
+        ["submitting", "unknown", "submitted"].includes(intent.status) &&
+        !ledgerOrders.some(
+          (order) =>
+            order.card_id === intent.card_id &&
+            order.order_type === "stop" &&
+            order.broker_order_id === intent.broker_order_id,
+        ),
+    );
+    if (unreconciledStop !== undefined) {
+      return this.#waitForExit(
+        card,
+        `Protective stop intent ${unreconciledStop.id} has not been reconciled to the order ledger.`,
+        now,
+      );
+    }
+    const stops = ledgerOrders.filter(
       (order) =>
-        order.ticker.toUpperCase() === ticker &&
-        order.side === "SELL" &&
-        order.type.toUpperCase().includes("STOP") &&
-        knownStops.has(String(order.id)),
+        order.order_type === "stop" &&
+        order.status === "pending" &&
+        order.side === "sell" &&
+        parents.has(order.card_id),
     );
-    for (const stop of stops) {
-      await this.broker.cancelOrder(stop.id);
-      this.#intentionalStopCancellations.add(stop.id);
-      let snapshot: T212Order | null = null;
-      for (let attempt = 0; attempt < 15; attempt += 1) {
-        await delay(1_000);
+    const knownStopIds = new Set(stops.map((order) => order.broker_order_id));
+    if (
+      pendingOrders.some(
+        (order) =>
+          order.ticker.toUpperCase() === ticker &&
+          order.side === "SELL" &&
+          order.type.toUpperCase().includes("STOP") &&
+          !knownStopIds.has(String(order.id)),
+      )
+    ) {
+      throw new Error(
+        `A protective stop for ${card.ticker} is not associated with an active card; review it before selling.`,
+      );
+    }
+    for (const ledger of stops) {
+      const id = Number(ledger.broker_order_id);
+      if (!Number.isSafeInteger(id) || id < 1) {
+        throw new Error("A protective stop has an invalid broker order id.");
+      }
+      let snapshot = pendingOrders.find((order) => order.id === id);
+      if (snapshot === undefined) {
         try {
-          snapshot = await this.broker.getOrderById(stop.id);
+          snapshot = await this.broker.getOrderById(id);
         } catch (error) {
           if (!(error instanceof T212ApiError && error.status === 404)) {
             throw error;
           }
           const history = await this.broker.getOrderHistory(ticker, 50);
-          snapshot =
-            history.find((item) => item.order.id === stop.id)?.order ?? null;
-        }
-        if (
-          snapshot === null ||
-          normalizedStatus(snapshot.status) !== "pending"
-        ) {
-          break;
+          snapshot = history.find((item) => item.order.id === id)?.order;
         }
       }
-      if (snapshot === null) {
+      if (snapshot === undefined) {
+        return this.#waitForExit(
+          card,
+          `Protective stop ${id} is not yet visible in active orders or history.`,
+          now,
+        );
+      }
+      if (
+        snapshot.id !== id ||
+        snapshot.ticker.toUpperCase() !== ticker ||
+        snapshot.side !== "SELL" ||
+        !snapshot.type.toUpperCase().includes("STOP")
+      ) {
         throw new Error(
-          `Protective stop ${stop.id} could not be reconciled after cancellation.`,
+          `Protective stop ${id} does not match the approved position.`,
         );
       }
       const state = normalizedStatus(snapshot.status);
-      const ledger = knownStops.get(String(stop.id));
-      if (ledger === undefined) {
-        continue;
-      }
-      const parent = activeCards.find(
-        (candidate) => candidate.id === ledger.card_id,
-      );
+      const parent = parents.get(ledger.card_id);
       if (parent === undefined) {
         throw new Error(
-          `Protective stop ${stop.id} has no corresponding active card.`,
+          `Protective stop ${id} has no corresponding active card.`,
         );
       }
-      if (state === "filled") {
+      if (
+        state === "filled" ||
+        (state === "cancelled" && filledQuantity(snapshot) > 0)
+      ) {
         const quantity = filledQuantity(snapshot, ledger.quantity);
         const price = await this.#fillPrice(snapshot, ticker, quantity);
         await this.rpc.recordOrder({
           p_card_id: ledger.card_id,
-          p_broker_order_id: String(stop.id),
+          p_broker_order_id: String(id),
           p_order_type: "stop",
           p_status: "filled",
           p_side: "sell",
@@ -806,7 +878,7 @@ export class ExecutionService {
           "execution.stop_filled_during_exit_cancel",
           this.environment,
           ledger.card_id,
-          { broker_order_id: stop.id, quantity },
+          { broker_order_id: id, quantity },
         );
         await this.rpc.failTradeCard(
           card.id,
@@ -814,17 +886,41 @@ export class ExecutionService {
         );
         await this.#proposeRemainingExit(parent, now);
         throw new Error(
-          `Protective stop ${stop.id} filled while preparing an approved exit.`,
+          `Protective stop ${id} filled while preparing an approved exit.`,
+        );
+      }
+      if (state === "pending") {
+        const key = `${card.id}:${id}`;
+        const lastRequestAt = this.#cancelRequested.get(key);
+        if (
+          snapshot.status.toUpperCase() !== "CANCELLING" &&
+          (lastRequestAt === undefined ||
+            now.getTime() - lastRequestAt >= cancellationRetryMs)
+        ) {
+          this.#cancelRequested.set(key, now.getTime());
+          this.#intentionalStopCancellations.add(id);
+          try {
+            await this.broker.cancelOrder(id);
+          } catch (error) {
+            if (!(error instanceof T212ApiError && error.status === 404)) {
+              throw error;
+            }
+          }
+        }
+        return this.#waitForExit(
+          card,
+          `Protective stop ${id} cancellation is not yet confirmed.`,
+          now,
         );
       }
       if (state !== "cancelled") {
         throw new Error(
-          `Protective stop ${stop.id} did not cancel before the exit timeout.`,
+          `Protective stop ${id} has an unexpected terminal status: ${snapshot.status}.`,
         );
       }
       await this.rpc.recordOrder({
         p_card_id: ledger.card_id,
-        p_broker_order_id: String(stop.id),
+        p_broker_order_id: String(id),
         p_order_type: "stop",
         p_status: "cancelled",
         p_side: "sell",
@@ -835,9 +931,27 @@ export class ExecutionService {
         "execution.protective_stop_cancelled_for_exit",
         this.environment,
         ledger.card_id,
-        { broker_order_id: stop.id, approved_exit_card_id: card.id },
+        { broker_order_id: id, approved_exit_card_id: card.id },
       );
+      this.#intentionalStopCancellations.delete(id);
+      this.#cancelRequested.delete(`${card.id}:${id}`);
     }
+    return true;
+  }
+
+  async #waitForExit(
+    card: TradeCardRow,
+    reason: string,
+    now: Date,
+  ): Promise<false> {
+    const started = this.#exitCancellationStartedAt.get(card.id);
+    if (
+      started !== undefined &&
+      now.getTime() - started >= cancellationAlertMs
+    ) {
+      await this.#handleUnexpectedError(new Error(reason), now);
+    }
+    return false;
   }
 
   async #requestCancellation(

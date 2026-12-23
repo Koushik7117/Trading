@@ -118,6 +118,28 @@ describe("Trading212Client", () => {
     ]);
   });
 
+  it("refreshes expired instruments while keeping conversions usable during a cycle", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify(readFixture("instruments.json"))),
+      );
+    const client = makeClient();
+    const first = client.getInstruments();
+    await vi.advanceTimersByTimeAsync(0);
+    await first;
+
+    vi.setSystemTime(Date.now() + 600_000);
+    expect(client.toT212Ticker("NVDA")).toBe("NVDA_US_EQ");
+    const refresh = client.getInstruments();
+    await vi.advanceTimersByTimeAsync(0);
+    await refresh;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("submits documented order requests with signed quantities and cancels by id", async () => {
     const calls: { method: string; path: string; body: unknown }[] = [];
     server.use(
@@ -431,8 +453,9 @@ describe("Trading212Client", () => {
     vi.setSystemTime(new Date("2026-12-22T13:00:00Z"));
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
-      .mockImplementation(async () =>
-        new Response(JSON.stringify(readFixture("order-by-id.json"))),
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify(readFixture("order-by-id.json"))),
       );
     const client = makeClient();
     const first = client.getOrderById(42);
