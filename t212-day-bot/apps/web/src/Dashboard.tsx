@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import {
   type AuditLogRow,
@@ -567,6 +567,8 @@ export function TodayPage({
     ].includes(row.event_type),
   );
   const cardsById = new Map(data.cards.map((card) => [card.id, card]));
+  const todayKey = getLondonDateKey(now);
+  const yesterdayKey = getPreviousDateKey(todayKey);
 
   return (
     <section className="page-content">
@@ -638,14 +640,13 @@ export function TodayPage({
                     <th>Ticker</th>
                     <th>Shares</th>
                     <th>Available</th>
-                    <th>Current price</th>
-                    <th>Limit price</th>
                     <th>Fill price</th>
-                    <th>Stop price (plan)</th>
+                    <th>Stop price</th>
+                    <th>Current price</th>
                     <th>Target price</th>
-                    <th>Max loss (plan)</th>
-                    <th>Target profit (£ est.)</th>
-                    <th>Target profit (%)</th>
+                    <th>Max loss</th>
+                    <th>Target profit(£)</th>
+                    <th>Target profit(%)</th>
                     <th>Unrealized P&L</th>
                     <th>Snapshot</th>
                   </tr>
@@ -662,15 +663,16 @@ export function TodayPage({
                         <td>{displayTicker(position.ticker)}</td>
                         <td>{formatQuantity(position.quantity)}</td>
                         <td>{formatQuantity(position.quantity_available)}</td>
-                        <td>
-                          {formatMoney(
-                            position.current_price,
-                            position.currency,
-                          )}
-                        </td>
-                        <td>{formatPlanPrice(plan?.limitPrice)}</td>
                         <td>{formatPlanPrice(plan?.fillPrice)}</td>
                         <td>{formatPlanPrice(plan?.stopPrice)}</td>
+                        <td>
+                          <span className="current-price">
+                            {formatMoney(
+                              position.current_price,
+                              position.currency,
+                            )}
+                          </span>
+                        </td>
                         <td>{formatPlanPrice(plan?.targetPrice)}</td>
                         <td>{plan ? formatGbp(plan.maxLossGbp) : "—"}</td>
                         <td>
@@ -684,10 +686,18 @@ export function TodayPage({
                             : `${plan.targetProfitPct.toFixed(2)}%`}
                         </td>
                         <td>
-                          {formatMoney(
-                            position.unrealized_pnl,
-                            position.currency,
-                          )}
+                          <span
+                            className={
+                              position.unrealized_pnl < 0
+                                ? "negative"
+                                : undefined
+                            }
+                          >
+                            {formatMoney(
+                              position.unrealized_pnl,
+                              position.currency,
+                            )}
+                          </span>
                         </td>
                         <td>{formatLondonTime(Date.parse(position.as_of))}</td>
                       </tr>
@@ -712,32 +722,65 @@ export function TodayPage({
             <table>
               <thead>
                 <tr>
+                  <th>Card</th>
                   <th>Order</th>
                   <th>Side</th>
                   <th>Quantity</th>
                   <th>Status</th>
                   <th>Fill price</th>
                   <th>Recorded</th>
-                  <th>Card</th>
                 </tr>
               </thead>
               <tbody>
-                {data.orders.slice(0, 100).map((order) => {
+                {data.orders.slice(0, 100).map((order, index, orders) => {
+                  const dayKey = getLondonDateKey(Date.parse(order.created_at));
+                  const previousOrder =
+                    index === 0 ? undefined : orders.at(index - 1);
+                  const previousDayKey = previousOrder
+                    ? getLondonDateKey(Date.parse(previousOrder.created_at))
+                    : null;
+                  const dayLabel =
+                    dayKey === todayKey
+                      ? "Today"
+                      : dayKey === yesterdayKey
+                        ? "Yesterday"
+                        : dayKey === null
+                          ? "Date unavailable"
+                          : formatLondonDate(Date.parse(`${dayKey}T12:00:00Z`));
                   const card = cardsById.get(order.card_id);
                   return (
-                    <tr key={order.id}>
-                      <td>{order.order_type}</td>
-                      <td>{order.side}</td>
-                      <td>{formatQuantity(order.quantity)}</td>
-                      <td>{order.status}</td>
-                      <td>
-                        {order.fill_price === null
-                          ? "—"
-                          : formatUsd(order.fill_price)}
-                      </td>
-                      <td>{formatLondonTime(Date.parse(order.created_at))}</td>
-                      <td>{card?.ticker ?? order.card_id.slice(0, 8)}</td>
-                    </tr>
+                    <Fragment key={order.id}>
+                      {dayKey !== previousDayKey && (
+                        <tr className="day-separator">
+                          <th colSpan={7} scope="rowgroup">
+                            {dayLabel}
+                          </th>
+                        </tr>
+                      )}
+                      <tr>
+                        <td>{card?.ticker ?? order.card_id.slice(0, 8)}</td>
+                        <td>{order.order_type}</td>
+                        <td>{order.side}</td>
+                        <td>{formatQuantity(order.quantity)}</td>
+                        <td>
+                          {order.status === "filled" ? (
+                            <span className="order-status-filled">
+                              {order.status}
+                            </span>
+                          ) : (
+                            order.status
+                          )}
+                        </td>
+                        <td>
+                          {order.fill_price === null
+                            ? "—"
+                            : formatUsd(order.fill_price)}
+                        </td>
+                        <td>
+                          {formatLondonTime(Date.parse(order.created_at))}
+                        </td>
+                      </tr>
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -1101,6 +1144,38 @@ function formatLondonTime(value: number): string {
   return new Intl.DateTimeFormat("en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: "Europe/London",
+  }).format(value);
+}
+
+function getLondonDateKey(value: number): string | null {
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: "Europe/London",
+    year: "numeric",
+  }).formatToParts(value);
+  const values = Object.fromEntries(
+    parts.map(({ type, value }) => [type, value]),
+  );
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function getPreviousDateKey(dateKey: string | null): string | null {
+  if (dateKey === null) {
+    return null;
+  }
+  const date = new Date(`${dateKey}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function formatLondonDate(value: number): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
     timeZone: "Europe/London",
   }).format(value);
 }

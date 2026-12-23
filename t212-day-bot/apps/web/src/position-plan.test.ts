@@ -127,7 +127,7 @@ describe("position plan", () => {
     });
   });
 
-  it("renders the requested position columns and calculated values", () => {
+  it("renders position prices in the requested order and styles live values", () => {
     const markup = renderToStaticMarkup(
       createElement(TodayPage, {
         dailyLimit: 50,
@@ -145,23 +145,87 @@ describe("position plan", () => {
         onRefresh: async () => {},
       }),
     );
+    const fillPriceIndex = markup.indexOf("<th>Fill price</th>");
+    const stopPriceIndex = markup.indexOf("<th>Stop price</th>");
+    const currentPriceIndex = markup.indexOf("<th>Current price</th>");
+    const targetPriceIndex = markup.indexOf("<th>Target price</th>");
+    expect(markup).not.toContain("Limit price");
+    expect(fillPriceIndex).toBeLessThan(stopPriceIndex);
+    expect(stopPriceIndex).toBeLessThan(currentPriceIndex);
+    expect(currentPriceIndex).toBeLessThan(targetPriceIndex);
     for (const text of [
-      "Limit price",
       "Fill price",
-      "Stop price (plan)",
+      "Stop price",
       "Target price",
-      "Max loss (plan)",
-      "Target profit (£ est.)",
-      "Target profit (%)",
-      "<td>$101.00</td>",
+      "Max loss",
+      "Target profit(£)",
+      "Target profit(%)",
       "<td>$100.00</td>",
       "<td>$95.00</td>",
       "<td>$110.00</td>",
       "<td>£8.00</td>",
       "<td>£16.00</td>",
       "<td>10.00%</td>",
+      '<span class="current-price">US$110.00</span>',
     ]) {
       expect(markup).toContain(text);
     }
+  });
+
+  it("styles negative unrealized P&L in red", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TodayPage, {
+        dailyLimit: 50,
+        data: {
+          killSwitch: false,
+          safetyChecks: true,
+          cards: [card],
+          positions: [{ ...position, unrealized_pnl: -1 }],
+          orders: [entry],
+          dayState: null,
+          watchlist: [],
+          audit: [],
+        },
+        now: Date.parse(position.as_of),
+        onRefresh: async () => {},
+      }),
+    );
+    expect(markup).toContain('<span class="negative">-US$1.00</span>');
+  });
+
+  it("separates recent orders by London day", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TodayPage, {
+        dailyLimit: 50,
+        data: {
+          killSwitch: false,
+          safetyChecks: true,
+          cards: [card],
+          positions: [],
+          orders: [
+            entry,
+            {
+              ...entry,
+              id: "order-yesterday",
+              created_at: "2026-12-21T18:00:00Z",
+            },
+          ],
+          dayState: null,
+          watchlist: [],
+          audit: [],
+        },
+        now: Date.parse("2026-12-22T19:00:00Z"),
+        onRefresh: async () => {},
+      }),
+    );
+    const cardHeaderIndex = markup.indexOf("<th>Card</th>");
+    const orderHeaderIndex = markup.indexOf("<th>Order</th>");
+    expect(cardHeaderIndex).toBeLessThan(orderHeaderIndex);
+    expect(markup).toContain('<span class="order-status-filled">filled</span>');
+    expect(markup).toContain('<th colSpan="7" scope="rowgroup">Today</th>');
+    expect(markup).toContain('<th colSpan="7" scope="rowgroup">Yesterday</th>');
+    expect(markup.indexOf(">Today</th>")).toBeLessThan(
+      markup.indexOf(">Yesterday</th>"),
+    );
   });
 });

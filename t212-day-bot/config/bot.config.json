@@ -26,7 +26,7 @@
     "softLimitPct": 70,
     "maxLossPerTradeGbp": 15,
     "maxTradesPerDay": 6,
-    "maxPositionGbp": 500,
+    "maxPositionGbp": 1000,
     "maxSharesPerTrade": 100,
     "minRewardRisk": 1
   },

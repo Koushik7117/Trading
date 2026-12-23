@@ -414,6 +414,26 @@ td {
   font-size: 0.9rem;
 }
 
+.current-price {
+  color: #7de0b2;
+}
+
+.negative {
+  color: #ff9a9f;
+}
+
+.order-status-filled {
+  color: #7de0b2;
+}
+
+.day-separator th {
+  padding-top: 0.55rem;
+  padding-bottom: 0.55rem;
+  border-bottom-color: #536572;
+  background: #17232d;
+  color: #c4d9e5;
+}
+
 .empty-state {
   color: #93a2ad;
 }
