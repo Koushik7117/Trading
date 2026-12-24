@@ -17,6 +17,9 @@
   "watchlist": {
     "source": "supabase"
   },
+  "marketMovers": {
+    "enabled": true
+  },
   "card": {
     "expiryMinutes": 8,
     "maxPriceDriftPct": 2

@@ -121,6 +121,17 @@ The offline fixture uses a clearly synthetic GBP/USD rate, not a current quote.
 Candidate de-duplication and the pack's local news/risk state are kept under
 `.runtime/worker/` and ignored by Git.
 
+### P&L tracker
+
+Apply `supabase/migrations/20261224230000_daily_pnl_history.sql` to enable the
+dashboard's P&L tracker. It displays the latest stored `day_state.daily_pnl_gbp`
+for each New York trade date over 7, 30, or 90 calendar days in the selected
+environment. Missing records are not treated as zero. The value is account
+equity change since that day's recorded baseline, not realised trading profit;
+unrealised changes, FX, deposits and withdrawals can affect it. Historical data
+is available only for dates recorded by the worker and may be incomplete while
+the worker is offline.
+
 ## Trading 212 read-only check
 
 Set the demo API key and secret in your local environment, then run:

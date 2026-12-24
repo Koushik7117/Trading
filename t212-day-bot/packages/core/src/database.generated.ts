@@ -390,6 +390,14 @@ export type Database = {
         Args: { p_trade_date: string; p_environment: string };
         Returns: DayStateRow[];
       };
+      rpc_get_daily_pnl_history: {
+        Args: {
+          p_environment: string;
+          p_start_date: string;
+          p_end_date: string;
+        };
+        Returns: Pick<DayStateRow, "trade_date" | "daily_pnl_gbp">[];
+      };
       rpc_initialize_day_state: {
         Args: {
           p_trade_date: string;

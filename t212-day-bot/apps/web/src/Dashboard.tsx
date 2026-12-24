@@ -14,8 +14,10 @@ import { useWorkerControl } from "./control.js";
 import { browserApi } from "./supabase.js";
 import { addWatchlistTicker } from "./watchlist.js";
 import { getPositionPlan } from "./position-plan.js";
+import PnlPage from "./PnlPage.js";
 
-type DashboardPage = "approvals" | "today" | "watchlist" | "config" | "audit";
+type DashboardPage =
+  "approvals" | "today" | "watchlist" | "config" | "audit" | "pnl";
 type AuthState =
   | { kind: "checking" }
   | { kind: "signed-out"; message: string | null }
@@ -45,6 +47,7 @@ const pageNames: { id: DashboardPage; label: string }[] = [
   { id: "watchlist", label: "Watchlist" },
   { id: "config", label: "Config" },
   { id: "audit", label: "Audit log" },
+  { id: "pnl", label: "P&L tracker" },
 ];
 
 export default function Dashboard() {
@@ -409,6 +412,13 @@ export default function Dashboard() {
             />
           </div>
           {page === "audit" ? <AuditPage rows={data.audit} /> : null}
+          {page === "pnl" && api ? (
+            <PnlPage
+              api={api}
+              endDate={getNewYorkDate()}
+              environment={environment}
+            />
+          ) : null}
         </>
       )}
       <footer className="disclaimer">

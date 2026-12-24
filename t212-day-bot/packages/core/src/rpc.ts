@@ -247,6 +247,11 @@ export interface BotRpcApi {
 
 export interface BrowserRpcApi extends BotRpcApi {
   auth: SupabaseClient<Database>["auth"];
+  getDailyPnlHistory(
+    environment: TradingEnvironment,
+    startDate: string,
+    endDate: string,
+  ): Promise<Pick<DayStateRow, "trade_date" | "daily_pnl_gbp">[]>;
 }
 
 function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
@@ -466,5 +471,13 @@ export function createBrowserRpcApi(
   return {
     ...createRpcMethods(client),
     auth: client.auth,
+    getDailyPnlHistory: (environment, startDate, endDate) =>
+      unwrapRpc(
+        client.rpc("rpc_get_daily_pnl_history", {
+          p_environment: environment,
+          p_start_date: startDate,
+          p_end_date: endDate,
+        }),
+      ),
   };
 }

@@ -318,6 +318,156 @@ button:disabled {
   margin: 0 0 0.3rem;
 }
 
+.pnl-heading,
+.pnl-periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pnl-periods button {
+  min-height: 2.4rem;
+  padding: 0.45rem 0.8rem;
+}
+
+.pnl-period-active {
+  color: #101820;
+  background: #c4d9e5;
+}
+
+.pnl-chart-frame {
+  display: flex;
+}
+
+.pnl-axis {
+  position: relative;
+  flex: 0 0 5.5rem;
+  height: 260px;
+  margin-top: 1.7rem;
+}
+
+.pnl-chart-scroll {
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  padding: 1.7rem 0 0.5rem;
+}
+
+.pnl-chart {
+  padding: 0 1.5rem 1.8rem;
+}
+
+.pnl-plot {
+  position: relative;
+  display: flex;
+  height: 260px;
+  border-top: 1px solid #344450;
+  border-bottom: 1px solid #344450;
+}
+
+.pnl-zero-line {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  border-top: 1px solid #b7c2cc;
+}
+
+.pnl-axis-label {
+  position: absolute;
+  left: 0;
+  color: #b7c2cc;
+  font-size: 0.75rem;
+}
+
+.pnl-axis-high {
+  top: 0;
+}
+
+.pnl-axis-low {
+  bottom: 0;
+}
+
+.pnl-axis-zero {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.pnl-day {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.pnl-day:focus-visible {
+  outline: 2px solid #92cef0;
+  outline-offset: -2px;
+}
+
+.pnl-bar {
+  position: absolute;
+  right: 18%;
+  left: 18%;
+  min-height: 1px;
+}
+
+.pnl-profit {
+  background: #7de0b2;
+}
+
+.pnl-loss {
+  background: #ff6d78;
+}
+
+.pnl-value {
+  position: absolute;
+  bottom: calc(100% + 0.25rem);
+  left: 50%;
+  color: #e8edf2;
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.pnl-profit .pnl-value {
+  color: #7de0b2;
+}
+
+.pnl-loss .pnl-value {
+  color: #ff9a9f;
+}
+
+.pnl-zero-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c4d9e5;
+  transform: translate(-50%, -50%);
+}
+
+.pnl-date {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  left: 50%;
+  color: #b7c2cc;
+  font-size: 0.7rem;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.pnl-data-table {
+  margin-top: 1rem;
+}
+
+.pnl-data-table summary {
+  color: #92cef0;
+  cursor: pointer;
+}
+
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
