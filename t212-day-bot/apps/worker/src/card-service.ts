@@ -8,10 +8,10 @@ import type {
 import { createLogger, SupabaseRpcError } from "@t212/core";
 import { candidateSchema, type Candidate } from "./pack-schemas.js";
 import type { CandidateSkip, PipelineResult } from "./candidate-pipeline.js";
-import {
-  NotificationDeliveryError,
-  type Notifier,
-} from "./notifier.js";
+import { NotificationDeliveryError, type Notifier } from "./notifier.js";
+import { PackBridge } from "./pack-bridge.js";
+import { formatNewYorkTime } from "./scheduler.js";
+import { isFreshTimestamp } from "./market-movers.js";
 
 const logger = createLogger();
 
@@ -46,6 +46,7 @@ export class CandidateCardService {
     readonly config: BotConfig,
     readonly environment: TradingEnvironment,
     readonly approval: ApprovalCardConfiguration,
+    readonly marketClock: Pick<PackBridge, "marketClock"> = new PackBridge(),
   ) {
     validateApprovalConfiguration(approval);
   }
@@ -72,24 +73,17 @@ export class CandidateCardService {
       }
     }
     if (result.gated !== null) {
-      await this.rpc.logEvent(
-        "scan.gated",
-        this.environment,
-        null,
-        { date: result.date, reason: result.gated },
-      );
-    }
-    await this.rpc.logEvent(
-      "scan.completed",
-      this.environment,
-      null,
-      {
+      await this.rpc.logEvent("scan.gated", this.environment, null, {
         date: result.date,
-        scanned: result.scanned,
-        candidates: result.candidates.length,
-        skipped: result.skipped.length,
-      },
-    );
+        reason: result.gated,
+      });
+    }
+    await this.rpc.logEvent("scan.completed", this.environment, null, {
+      date: result.date,
+      scanned: result.scanned,
+      candidates: result.candidates.length,
+      skipped: result.skipped.length,
+    });
   }
 
   async expirePendingCards(): Promise<number> {
@@ -111,7 +105,9 @@ export class CandidateCardService {
       !Number.isFinite(proposal.referencePrice) ||
       proposal.referencePrice <= 0
     ) {
-      throw new Error("Exit card quantity and reference price must be positive.");
+      throw new Error(
+        "Exit card quantity and reference price must be positive.",
+      );
     }
 
     const fields: CanonicalOrderFields = {
@@ -217,26 +213,84 @@ export class CandidateCardService {
   }
 
   async #auditSkipped(skip: CandidateSkip, date: string): Promise<void> {
-    await this.rpc.logEvent(
-      "candidate.skipped",
-      this.environment,
-      null,
-      {
-        date,
-        ticker: skip.ticker,
-        setup: skip.setup,
-        stage: skip.stage,
-        reason: skip.reason,
-      },
-    );
+    await this.rpc.logEvent("candidate.skipped", this.environment, null, {
+      date,
+      ticker: skip.ticker,
+      setup: skip.setup,
+      stage: skip.stage,
+      reason: skip.reason,
+    });
   }
 
   async #createAndNotify(unparsedCandidate: Candidate): Promise<void> {
     const candidate = candidateSchema.parse(unparsedCandidate);
+    let moverData: Json | undefined;
     if (candidate.environment !== this.environment) {
       throw new Error(
         `Candidate ${candidate.ticker} environment does not match the worker.`,
       );
+    }
+    if (candidate.candidateSource === "market_mover") {
+      const now = Date.now();
+      if (
+        candidate.moverData === undefined ||
+        !isFreshTimestamp(candidate.moverData.updatedAt, now) ||
+        !isFreshTimestamp(candidate.moverData.quoteUpdatedAt, now)
+      ) {
+        await this.rpc.logEvent("candidate.skipped", this.environment, null, {
+          ticker: candidate.ticker,
+          setup: candidate.setup,
+          stage: "market-movers",
+          reason: "Market-mover data became stale before card creation.",
+        });
+        return;
+      }
+      const clock = await this.marketClock.marketClock(
+        formatNewYorkTime(new Date(now)),
+        process.cwd(),
+      );
+      const currentTime = formatNewYorkTime(new Date());
+      if (
+        !clock.calendar_known ||
+        !clock.open ||
+        clock.closes === undefined ||
+        !/^\d{2}:\d{2}$/.test(clock.closes) ||
+        currentTime.slice(0, 10) !== clock.date ||
+        currentTime.slice(11, 16) >= clock.closes
+      ) {
+        await this.rpc.logEvent("candidate.skipped", this.environment, null, {
+          ticker: candidate.ticker,
+          setup: candidate.setup,
+          stage: "market-movers",
+          reason: "Market-mover cards require an open regular market.",
+        });
+        return;
+      }
+      if (
+        !isFreshTimestamp(candidate.moverData.updatedAt) ||
+        !isFreshTimestamp(candidate.moverData.quoteUpdatedAt)
+      ) {
+        await this.rpc.logEvent("candidate.skipped", this.environment, null, {
+          ticker: candidate.ticker,
+          setup: candidate.setup,
+          stage: "market-movers",
+          reason: "Market-mover data became stale before card creation.",
+        });
+        return;
+      }
+      moverData = {
+        source: "Massive",
+        session: "regular",
+        session_date: clock.date,
+        session_close: clock.closes,
+        price: candidate.moverData.price,
+        change_pct: candidate.moverData.changePct,
+        volume: candidate.moverData.volume,
+        updated_at: new Date(candidate.moverData.updatedAt).toISOString(),
+        quote_updated_at: new Date(
+          candidate.moverData.quoteUpdatedAt,
+        ).toISOString(),
+      };
     }
 
     const orderFields = canonicalOrderFields(candidate, this.config);
@@ -263,32 +317,33 @@ export class CandidateCardService {
 
     let cardId: string;
     try {
-      cardId = await this.rpc.createTradeCard({
-        p_ticker: candidate.ticker,
-        p_side: orderFields.side,
-        p_quantity: orderFields.quantity,
-        p_reference_price: candidate.entryPrice,
-        p_entry_type: orderFields.entryType,
-        p_limit_price: orderFields.limitPrice,
-        p_stop_price: orderFields.stopPrice,
-        p_target_price: orderFields.targetPrice,
-        p_max_loss_gbp: roundMoney(candidate.maxLossGbp),
-        p_setup_name: candidate.setup,
-        p_environment: this.environment,
-        p_fingerprint: fingerprint,
-        p_time_machine_odds: roundMoney(candidate.timeMachineOdds * 100),
-        p_headlines: headlines,
-      });
+      cardId = await this.rpc.createTradeCard(
+        {
+          p_ticker: candidate.ticker,
+          p_side: orderFields.side,
+          p_quantity: orderFields.quantity,
+          p_reference_price: candidate.entryPrice,
+          p_entry_type: orderFields.entryType,
+          p_limit_price: orderFields.limitPrice,
+          p_stop_price: orderFields.stopPrice,
+          p_target_price: orderFields.targetPrice,
+          p_max_loss_gbp: roundMoney(candidate.maxLossGbp),
+          p_setup_name: candidate.setup,
+          p_environment: this.environment,
+          p_fingerprint: fingerprint,
+          p_time_machine_odds: roundMoney(candidate.timeMachineOdds * 100),
+          p_headlines: headlines,
+        },
+        moverData,
+      );
     } catch (error) {
       if (!(error instanceof SupabaseRpcError) || error.code !== "23505") {
         throw error;
       }
-      await this.rpc.logEvent(
-        "candidate.duplicate",
-        this.environment,
-        null,
-        { ticker: candidate.ticker, setup: candidate.setup },
-      );
+      await this.rpc.logEvent("candidate.duplicate", this.environment, null, {
+        ticker: candidate.ticker,
+        setup: candidate.setup,
+      });
       return;
     }
     await this.rpc.logEvent(
@@ -315,8 +370,18 @@ export class CandidateCardService {
     if (card === undefined) {
       throw new Error(`Notification RPC returned no card for ${cardId}.`);
     }
-    const approveUrl = approvalUrl(this.approval.baseUrl, cardId, rawToken, "approve");
-    const rejectUrl = approvalUrl(this.approval.baseUrl, cardId, rawToken, "reject");
+    const approveUrl = approvalUrl(
+      this.approval.baseUrl,
+      cardId,
+      rawToken,
+      "approve",
+    );
+    const rejectUrl = approvalUrl(
+      this.approval.baseUrl,
+      cardId,
+      rawToken,
+      "reject",
+    );
 
     try {
       await this.notifier.send(card, approveUrl, rejectUrl);
@@ -335,12 +400,9 @@ export class CandidateCardService {
       }
       throw error;
     }
-    await this.rpc.logEvent(
-      "trade_card.email_sent",
-      this.environment,
-      cardId,
-      { to: this.approval.ownerEmail },
-    );
+    await this.rpc.logEvent("trade_card.email_sent", this.environment, cardId, {
+      to: this.approval.ownerEmail,
+    });
   }
 }
 
@@ -428,7 +490,10 @@ export function validateApprovalConfiguration(
   }
   if (
     url.protocol !== "https:" &&
-    !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))
+    !(
+      url.protocol === "http:" &&
+      ["localhost", "127.0.0.1"].includes(url.hostname)
+    )
   ) {
     throw new Error("APPROVAL_BASE_URL must use HTTPS outside localhost.");
   }

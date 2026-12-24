@@ -147,7 +147,7 @@ export interface BotRpcApi {
     enabled: boolean,
     environment: TradingEnvironment,
   ): Promise<WatchlistRow>;
-  createTradeCard(args: CreateTradeCardArgs): Promise<string>;
+  createTradeCard(args: CreateTradeCardArgs, moverData?: Json): Promise<string>;
   markTradeCardNotified(
     cardId: string,
     rawToken: string,
@@ -267,8 +267,15 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
           p_environment: environment,
         }),
       ),
-    createTradeCard: (args) =>
-      unwrapRpc(client.rpc("rpc_create_trade_card", args)),
+    createTradeCard: (args, moverData) =>
+      moverData !== undefined
+        ? unwrapRpc(
+            client.rpc("rpc_create_mover_trade_card", {
+              ...args,
+              p_mover_data: moverData,
+            }),
+          )
+        : unwrapRpc(client.rpc("rpc_create_trade_card", args)),
     markTradeCardNotified: (cardId, rawToken, expiryMinutes) =>
       unwrapRpc(
         client.rpc("rpc_mark_trade_card_notified", {

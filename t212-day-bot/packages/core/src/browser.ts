@@ -1,4 +1,5 @@
 export { createBrowserRpcApi } from "./rpc.js";
+export { readMoverData } from "./market-mover.js";
 export type { BrowserRpcApi } from "./rpc.js";
 export type { BotConfig } from "./config.js";
 export type {

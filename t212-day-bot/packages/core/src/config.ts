@@ -35,6 +35,10 @@ export const botConfigSchema = z
         source: z.enum(["supabase", "file"]),
       })
       .strict(),
+    marketMovers: z
+      .object({ enabled: z.boolean() })
+      .strict()
+      .default(() => ({ enabled: false })),
     card: z
       .object({
         expiryMinutes: z.number().int().min(1).max(1440),

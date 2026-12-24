@@ -50,6 +50,46 @@ function stateFile(change: (state: Record<string, unknown>) => void): {
 }
 
 describe("candidate pipeline", () => {
+  it("scans injected movers without changing the saved watchlist", async () => {
+    const fixture = stateFile((state) => {
+      state.watchlist = [];
+    });
+    const runtimeDirectory = mkdtempSync(join(tmpdir(), "t212-movers-test-"));
+    try {
+      const config = loadBotConfig();
+      config.marketMovers.enabled = true;
+      const pipeline = new CandidatePipeline({
+        config,
+        environment: "demo",
+        offlineStatePath: fixture.path,
+        runtimeDirectory,
+        movers: {
+          gainers: async () => [
+            {
+              ticker: "TSLA",
+              price: 364,
+              changePct: 8,
+              volume: 100_000,
+              updatedAt: Date.now(),
+            },
+          ],
+        },
+      });
+      const result = await pipeline.runCycle();
+      expect(result.scanned).toEqual(["TSLA"]);
+      expect(result.candidates[0]).toMatchObject({
+        ticker: "TSLA",
+        candidateSource: "market_mover",
+      });
+      expect(JSON.parse(readFileSync(fixture.path, "utf8")).watchlist).toEqual(
+        [],
+      );
+    } finally {
+      rmSync(fixture.directory, { recursive: true, force: true });
+      rmSync(runtimeDirectory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("turns the saved TSLA fixture into a risk-approved GBP-converted candidate", async () => {
     const runtimeDirectory = mkdtempSync(
       join(tmpdir(), "t212-pipeline-runtime-"),

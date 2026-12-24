@@ -1,6 +1,7 @@
 import nodemailer, { type SendMailOptions } from "nodemailer";
 import type { BotConfig, TradeCardRow, TradingEnvironment } from "@t212/core";
 import type { Json } from "@t212/core";
+import { readMoverData } from "@t212/core";
 
 export interface Notifier {
   send(
@@ -86,7 +87,9 @@ export class EmailNotifier implements Notifier {
     rejectUrl: string,
   ): Promise<void> {
     const environment = card.environment.toUpperCase();
-    const subject = `[${environment}] T212 trade approval: ${card.ticker} ${card.setup_name}`;
+    const moverLabel =
+      card.candidate_source === "market_mover" ? " [MARKET MOVER]" : "";
+    const subject = `[${environment}]${moverLabel} T212 trade approval: ${card.ticker} ${card.setup_name}`;
     const headlineText = extractHeadlines(card.headlines)
       .map((headline) => `- ${headline.title} (${headline.source})`)
       .join("\n");
@@ -106,8 +109,22 @@ export class EmailNotifier implements Notifier {
         card.expires_at === null ? "unknown" : formatEmailDate(card.expires_at),
       ],
     ];
+    const mover = readMoverData(card.mover_data);
+    if (card.candidate_source === "market_mover" && mover !== null) {
+      details.push(
+        ["Mover source", mover.source],
+        ["Mover session", mover.session],
+        ["Mover snapshot price", formatMoney(mover.price)],
+        ["Mover change", `${mover.change_pct.toFixed(2)}%`],
+        ["Mover volume", mover.volume.toLocaleString("en-GB")],
+        ["Mover updated (London)", formatEmailDate(mover.updated_at)],
+      );
+    } else if (card.candidate_source === "market_mover") {
+      details.push(["Mover snapshot", "Unavailable"]);
+    }
     const text = [
       `${environment} trade approval requested`,
+      ...(moverLabel ? ["MARKET MOVER"] : []),
       `${card.side.toUpperCase()} ${card.quantity} ${card.ticker}`,
       "",
       "Trade details:",
@@ -134,6 +151,7 @@ export class EmailNotifier implements Notifier {
       .join("");
     const html = `<main style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#18232d">
       <h1 style="margin:0 0 16px;font-size:24px;color:#18232d">[${escapeHtml(environment)}] Trade approval requested</h1>
+      ${moverLabel ? '<p style="display:inline-block;padding:6px 12px;border-radius:20px;background:#fff0b3;color:#573900;font-weight:700">MARKET MOVER</p>' : ""}
       <p style="margin:0 0 24px;padding:18px 20px;border-radius:8px;background:#d9f99d;color:#173b08;font-size:30px;font-weight:700;line-height:1.2;text-align:center">${escapeHtml(card.side.toUpperCase())} ${escapeHtml(String(card.quantity))} ${escapeHtml(card.ticker)}</p>
       <h2 style="margin:0 0 8px;font-size:18px">Trade details</h2>
       <table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 24px">${detailsHtml}</table>
@@ -179,6 +197,27 @@ export class EmailNotifier implements Notifier {
     } catch (cause) {
       throw new NotificationDeliveryError(
         "Could not deliver a T212 safety alert.",
+        null,
+        { cause },
+      );
+    }
+  }
+
+  async sendMoverReport(
+    environment: TradingEnvironment,
+    message: string,
+  ): Promise<void> {
+    try {
+      await this.#transport.sendMail({
+        from: this.from,
+        to: this.to,
+        subject: `[${environment.toUpperCase()}] T212 pre-market movers`,
+        text: message,
+        html: `<main style="font-family:Arial,sans-serif"><h1>Pre-market movers</h1><p>${escapeHtml(message).replace(/\n/g, "<br>")}</p></main>`,
+      });
+    } catch (cause) {
+      throw new NotificationDeliveryError(
+        "Could not deliver the pre-market movers email.",
         null,
         { cause },
       );

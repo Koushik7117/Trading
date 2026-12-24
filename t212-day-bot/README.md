@@ -72,6 +72,51 @@ network access:
 npm run offline --workspace @t212/worker
 ```
 
+### Optional Massive market movers
+
+Market-mover discovery is disabled by default and never edits the saved
+watchlist. To enable it:
+
+1. Apply `supabase/migrations/20261224190000_market_mover_cards.sql` to the
+   Supabase project used by the bot.
+2. Obtain a Massive API key with **real-time US stock top-movers snapshot**
+   access. Set `MASSIVE_API_KEY` in the worker's local `.env`; do not put it in
+   browser variables, source control, or logs. Massive's listed Starter and
+   Developer snapshot plans are delayed; check current plan entitlements.
+3. Enable **Market movers** in Config and restart the worker. Alternatively,
+   add `"marketMovers": { "enabled": true }` to the existing config and restart.
+   The existing SMTP settings are required for the pre-market email report.
+
+On known US trading days the running worker queries gainers every 15 minutes
+from 04:00 until 09:30 New York time and displays the latest report on Today.
+It sends one summary at or after 09:15 when a scan succeeds, retrying failures
+each minute until the open; if the worker is offline during that window, the
+report is missed. To suppress duplicates after restart, the worker checks the
+latest 500 audit events. Delivery and audit recording are separate, so a restart
+after delivery but before audit recording can produce a duplicate. The report uses
+only symbols in the broker's US instrument list with a snapshot timestamp no more than two
+minutes old (or 30 seconds in the future). Timestamp checks alone do not prove
+the subscription is real-time; verify your Massive plan and exchange coverage.
+The broker's US instrument list does not verify each symbol's primary exchange,
+so results are not restricted to NYSE- and Nasdaq-listed stocks.
+These snapshots are discovery only; no pre-market approval cards or orders
+are generated.
+
+During the configured regular-session scan window, fresh supported movers are
+added to the scan universe and must pass the same setup, sizing and risk checks
+as watchlist candidates. Stocks already in the watchlist retain their normal
+watchlist classification. A market-mover approval card is created only while
+the regular market is open and its original snapshot is still fresh. Cards and
+emails identify their source and include the snapshot details; all existing
+approval and execution requirements remain in place. Failures are logged and
+do not intentionally change watchlist scanning. The endpoint returns top
+percentage gainers, not a complete list or a relative-volume ranking, and
+does not guarantee execution, fills, or profits.
+The existing setup scanner and price checks still use public Yahoo data; mover
+cards also require a quote timestamp within the same freshness bounds, but
+timestamp checks do not guarantee that upstream prices or chart data are
+real-time. Execution rechecks the existing safety rules.
+
 The offline fixture uses a clearly synthetic GBP/USD rate, not a current quote.
 Candidate de-duplication and the pack's local news/risk state are kept under
 `.runtime/worker/` and ignored by Git.

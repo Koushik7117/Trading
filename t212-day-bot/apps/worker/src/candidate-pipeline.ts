@@ -46,6 +46,12 @@ import {
   readPackFile,
 } from "./pack-bridge.js";
 import { PythonOutputError, PythonToolError } from "./python-runner.js";
+import {
+  isFreshMover,
+  isFreshTimestamp,
+  type MarketMover,
+  type MarketMovers,
+} from "./market-movers.js";
 
 const logger = createLogger();
 const defaultRuntimeDirectory = resolve(
@@ -133,6 +139,7 @@ export interface CandidatePipelineOptions {
   pack?: PackBridge;
   offlineStatePath?: string;
   runtimeDirectory?: string;
+  movers?: Pick<MarketMovers, "gainers">;
 }
 
 export class CandidatePipeline {
@@ -185,8 +192,45 @@ export class CandidatePipeline {
 
       const { workspace, runtimeDirectory } = this.#createWorkspaces();
       try {
+        const moverUpdates = new Map<string, MarketMover>();
+        if (
+          this.options.config.marketMovers.enabled &&
+          inputs.clock.calendar_known &&
+          inputs.clock.open &&
+          (!inputs.offline || this.options.movers !== undefined)
+        ) {
+          if (this.options.movers === undefined) {
+            throw new Error("Market movers are enabled but not configured.");
+          }
+          try {
+            for (const mover of await this.options.movers.gainers()) {
+              if (isFreshMover(mover)) {
+                moverUpdates.set(mover.ticker, mover);
+              } else {
+                result.skipped.push({
+                  ticker: mover.ticker,
+                  setup: null,
+                  stage: "market-movers",
+                  reason: "The market-mover snapshot is stale or future-dated.",
+                });
+              }
+            }
+          } catch (error) {
+            const reason =
+              error instanceof Error
+                ? error.message
+                : "Market-movers request failed.";
+            logger.error({ reason }, "Market-mover discovery failed");
+            result.skipped.push({
+              ticker: null,
+              setup: null,
+              stage: "market-movers",
+              reason,
+            });
+          }
+        }
         const validTickers = this.#supportedWatchlist(
-          inputs.watchlist,
+          [...inputs.watchlist, ...moverUpdates.keys()],
           inputs.tickerMap,
           result.skipped,
         );
@@ -361,6 +405,11 @@ export class CandidatePipeline {
             duplicates.keys.some(
               (key) =>
                 `${key.date}|${key.ticker}|${key.setup}` === duplicateKey,
+            ) ||
+            result.candidates.some(
+              (candidate) =>
+                candidate.ticker === ticker &&
+                candidate.setup === configuredSetup,
             )
           ) {
             result.skipped.push({
@@ -395,6 +444,21 @@ export class CandidatePipeline {
                   quotes.errors.find((error) =>
                     error.toUpperCase().includes(ticker),
                   ) ?? "No current quote was returned for the candidate.",
+              });
+              continue;
+            }
+            const mover = inputs.watchlist.includes(ticker)
+              ? undefined
+              : moverUpdates.get(ticker);
+            const quoteUpdatedAt = inputs.offline
+              ? Date.now()
+              : Date.parse(quote.time ?? "");
+            if (mover !== undefined && !isFreshTimestamp(quoteUpdatedAt)) {
+              result.skipped.push({
+                ticker,
+                setup: configuredSetup,
+                stage: "market-movers",
+                reason: "The candidate quote is stale or missing a timestamp.",
               });
               continue;
             }
@@ -546,6 +610,12 @@ export class CandidatePipeline {
               ),
               environment: this.options.environment,
               dataSource: inputs.offline ? "offline-fixture" : "live-yahoo",
+              ...(mover
+                ? {
+                    candidateSource: "market_mover",
+                    moverData: { ...mover, quoteUpdatedAt },
+                  }
+                : {}),
             });
             if (
               this.options.environment === "live" &&
@@ -560,12 +630,14 @@ export class CandidatePipeline {
               continue;
             }
             result.candidates.push(candidate);
-            duplicates.keys.push({
-              date: result.date,
-              ticker,
-              setup: configuredSetup,
-            });
-            saveDuplicateState(duplicatePath, duplicates);
+            if (candidate.candidateSource !== "market_mover") {
+              duplicates.keys.push({
+                date: result.date,
+                ticker,
+                setup: configuredSetup,
+              });
+              saveDuplicateState(duplicatePath, duplicates);
+            }
           } catch (error) {
             if (
               !(error instanceof PythonToolError) &&
@@ -675,10 +747,7 @@ export class CandidatePipeline {
         this.options.rpc.getOrders(null, 500, this.options.environment),
         this.options.rpc.getSafetyChecks(),
       ]);
-    if (
-      (!clock.calendar_known || !clock.open) &&
-      safetyChecksEnabled
-    ) {
+    if ((!clock.calendar_known || !clock.open) && safetyChecksEnabled) {
       return {
         nowNewYork,
         clock,

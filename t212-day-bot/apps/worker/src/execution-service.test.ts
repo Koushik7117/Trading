@@ -50,6 +50,8 @@ function makeCard(status: string): TradeCardRow {
     target_price: fields.targetPrice,
     max_loss_gbp: 10,
     setup_name: "orb",
+    candidate_source: "watchlist",
+    mover_data: null,
     time_machine_odds: 50,
     headlines: [],
     environment: "demo",

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { TradeCardRow } from "@t212/core/browser";
+import { readMoverData } from "@t212/core/browser";
 import Dashboard from "./Dashboard.js";
 import { browserApi } from "./supabase.js";
 
@@ -301,18 +302,38 @@ function TradeCard({
       )
     : [];
   const expired = secondsRemaining === 0;
+  const mover = readMoverData(card.mover_data);
 
   return (
     <section className="panel card-panel">
       <div className="card-heading">
         <div>
           <p className="eyebrow">{card.setup_name}</p>
+          {card.candidate_source === "market_mover" && (
+            <span className="mover-badge">Market mover</span>
+          )}
           <h2>
             {card.side.toUpperCase()} {card.quantity} {card.ticker}
           </h2>
         </div>
         <span className="status-pill">{card.environment.toUpperCase()}</span>
       </div>
+      {card.candidate_source === "market_mover" &&
+        (mover ? (
+          <p>
+            {mover.source} · {mover.session} session · {formatUsd(mover.price)}{" "}
+            · {mover.change_pct.toFixed(2)}% · volume{" "}
+            {mover.volume.toLocaleString("en-GB")} · updated{" "}
+            {Number.isFinite(Date.parse(mover.updated_at))
+              ? new Date(mover.updated_at).toLocaleString("en-GB", {
+                  timeZone: "Europe/London",
+                })
+              : "unknown"}{" "}
+            London time
+          </p>
+        ) : (
+          <p>Market-mover snapshot details are unavailable.</p>
+        ))}
       <dl className="trade-details">
         <div>
           <dt>Reference price</dt>

@@ -70,6 +70,8 @@ const toggleHelp: Record<string, string> = {
     "Applies immediately. When safety checks are enabled, turning this on blocks scanning and new execution. It does not automatically close existing positions.",
   "Email notifications":
     "Send approval cards and safety alerts by email. Email delivery requires the worker's SMTP configuration.",
+  "Market movers":
+    "Discover Massive gainers separately from the watchlist. Requires MASSIVE_API_KEY and real-time snapshot access. Pre-market reports are sent by email; restart the worker after changing this setting.",
   "Telegram notifications":
     "Telegram delivery is not implemented. It cannot be enabled for a runnable configuration.",
   "Kill switch default":
@@ -282,6 +284,11 @@ export default function ConfigPage({
                 />
                 <TimeField label="Window end" path="scan.tradingWindow.end" />
                 <ListField label="Setups" path="scan.setups" />
+                <FieldToggle
+                  label="Market movers"
+                  path="marketMovers.enabled"
+                  description="Discover top gainers without changing the watchlist."
+                />
               </Section>
               <Section title="Risk limits">
                 <NumberField

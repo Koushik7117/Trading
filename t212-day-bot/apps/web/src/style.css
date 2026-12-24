@@ -110,6 +110,16 @@ h2 {
   letter-spacing: 0.08em;
 }
 
+.mover-badge {
+  display: inline-block;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid #f0c674;
+  border-radius: 999px;
+  color: #f0c674;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
 .trade-details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));

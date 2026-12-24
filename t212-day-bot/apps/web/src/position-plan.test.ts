@@ -35,6 +35,8 @@ const card: TradeCardRow = {
   target_price: 110,
   max_loss_gbp: 8,
   setup_name: "orb",
+  candidate_source: "watchlist",
+  mover_data: null,
   time_machine_odds: null,
   headlines: [],
   environment: "demo",
@@ -192,6 +194,48 @@ describe("position plan", () => {
       }),
     );
     expect(markup).toContain('<span class="negative">-US$1.00</span>');
+  });
+
+  it("shows the latest pre-market discovery report", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TodayPage, {
+        dailyLimit: 50,
+        data: {
+          killSwitch: false,
+          safetyChecks: true,
+          cards: [],
+          positions: [],
+          orders: [],
+          dayState: null,
+          watchlist: [],
+          audit: [
+            {
+              id: "report",
+              occurred_at: "2026-12-22T14:15:00Z",
+              environment: "demo",
+              card_id: null,
+              event_type: "market_movers.premarket",
+              details: {
+                movers: [
+                  {
+                    ticker: "AMD",
+                    price: 120,
+                    change_pct: 8.5,
+                    volume: 100000,
+                  },
+                ],
+              },
+              actor_email: null,
+            },
+          ],
+        },
+        now: Date.parse(position.as_of),
+        onRefresh: async () => {},
+      }),
+    );
+    expect(markup).toContain("Pre-market movers");
+    expect(markup).toContain("<td>AMD</td>");
+    expect(markup).toContain("<td>8.50%</td>");
   });
 
   it("separates recent orders by London day", () => {

@@ -507,6 +507,9 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
                 <div className="card-heading">
                   <div>
                     <p className="eyebrow">{card.setup_name}</p>
+                    {card.candidate_source === "market_mover" && (
+                      <span className="mover-badge">Market mover</span>
+                    )}
                     <h3>
                       {card.side.toUpperCase()} {card.quantity} {card.ticker}
                     </h3>
@@ -613,6 +616,8 @@ export function TodayPage({
           }
         />
       </div>
+
+      <PremarketMoversPanel audit={data.audit} />
 
       <section className="panel">
         <div className="section-heading">
@@ -810,6 +815,85 @@ export function TodayPage({
           </ul>
         )}
       </section>
+    </section>
+  );
+}
+
+function PremarketMoversPanel({ audit }: { audit: AuditLogRow[] }) {
+  const report = audit.find(
+    (event) => event.event_type === "market_movers.premarket",
+  );
+  if (!report) {
+    return null;
+  }
+  const details = report.details;
+  const values =
+    details && typeof details === "object" && !Array.isArray(details)
+      ? details.movers
+      : null;
+  if (!Array.isArray(values)) {
+    return (
+      <section className="panel">
+        <h3>Pre-market movers</h3>
+        <p>Report data is unavailable.</p>
+      </section>
+    );
+  }
+  const movers = values.filter(
+    (
+      item,
+    ): item is {
+      ticker: string;
+      price: number;
+      change_pct: number;
+      volume: number;
+    } =>
+      item !== null &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      typeof item.ticker === "string" &&
+      typeof item.price === "number" &&
+      typeof item.change_pct === "number" &&
+      typeof item.volume === "number",
+  );
+  return (
+    <section className="panel">
+      <div className="section-heading">
+        <h3>Pre-market movers</h3>
+        <span className="muted">
+          Snapshot {formatLondonTime(Date.parse(report.occurred_at))}
+        </span>
+      </div>
+      <p className="muted">
+        Discovery only; no pre-market orders are proposed. Data may be stale
+        since the snapshot and is not guaranteed to cover every mover.
+      </p>
+      {movers.length === 0 ? (
+        <EmptyState message="No fresh supported movers were returned." />
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Price</th>
+                <th>Change</th>
+                <th>Volume</th>
+              </tr>
+            </thead>
+            <tbody>
+              {movers.map((mover) => (
+                <tr key={mover.ticker}>
+                  <td>{mover.ticker}</td>
+                  <td>{formatUsd(mover.price)}</td>
+                  <td>{mover.change_pct.toFixed(2)}%</td>
+                  <td>{mover.volume.toLocaleString("en-GB")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

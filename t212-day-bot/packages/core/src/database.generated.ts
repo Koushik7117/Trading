@@ -26,6 +26,8 @@ export type TradeCardRow = {
   target_price: number | null;
   max_loss_gbp: number;
   setup_name: string;
+  candidate_source: "watchlist" | "market_mover";
+  mover_data: Json | null;
   time_machine_odds: number | null;
   headlines: Json;
   environment: string;
@@ -139,6 +141,8 @@ export type Database = {
           target_price?: number | null;
           max_loss_gbp: number;
           setup_name: string;
+          candidate_source?: "watchlist" | "market_mover";
+          mover_data?: Json | null;
           time_machine_odds?: number | null;
           headlines?: Json;
           environment: string;
@@ -318,6 +322,12 @@ export type Database = {
           p_fingerprint: string;
           p_time_machine_odds?: number | null;
           p_headlines?: Json;
+        };
+        Returns: string;
+      };
+      rpc_create_mover_trade_card: {
+        Args: Database["public"]["Functions"]["rpc_create_trade_card"]["Args"] & {
+          p_mover_data: Json;
         };
         Returns: string;
       };

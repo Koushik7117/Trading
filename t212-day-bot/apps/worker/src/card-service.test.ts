@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { BotConfig, BotRpcApi, TradeCardRow } from "@t212/core";
 import { loadBotConfig } from "@t212/core";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CandidateCardService,
   canonicalJson,
@@ -17,8 +17,10 @@ import {
   NotificationDeliveryError,
   NotificationConfigurationError,
 } from "./notifier.js";
+import { formatNewYorkTime } from "./scheduler.js";
 
 const config = loadBotConfig();
+afterEach(() => vi.useRealTimers());
 const approval = {
   baseUrl: "https://bot.example/approve",
   hmacSecret: "a-unit-test-secret-that-is-at-least-32-bytes",
@@ -68,6 +70,8 @@ const baseCard: TradeCardRow = {
   target_price: 375.9,
   max_loss_gbp: 4.51,
   setup_name: "orb",
+  candidate_source: "watchlist",
+  mover_data: null,
   time_machine_odds: 3.48,
   headlines: [
     {
@@ -332,6 +336,115 @@ describe("approval card service", () => {
     expect(auditEvents).toContain("trade_card.exit_notified");
   });
 
+  it("creates mover cards only for fresh data while the regular market is open", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-19T13:15:00Z"));
+    const today = formatNewYorkTime(new Date()).slice(0, 10);
+    const createTradeCard = vi.fn<BotRpcApi["createTradeCard"]>(
+      async () => baseCard.id,
+    );
+    const logEvent = vi.fn<BotRpcApi["logEvent"]>(async () => "audit-id");
+    const clock = {
+      marketClock: vi.fn(async () => ({
+        now_new_york: "2026-10-19 09:00",
+        date: today,
+        calendar_known: true,
+        open: false,
+        closes: "16:00",
+        reason: "before the open",
+      })),
+    };
+    const service = new CandidateCardService(
+      makeRpc({ createTradeCard, logEvent }),
+      { send: async () => undefined, sendAlert: async () => undefined },
+      config,
+      "demo",
+      approval,
+      clock,
+    );
+    const mover = {
+      ...candidate,
+      candidateSource: "market_mover" as const,
+      moverData: {
+        price: 250,
+        changePct: 8,
+        volume: 100_000,
+        updatedAt: Date.now(),
+        quoteUpdatedAt: Date.now(),
+      },
+    };
+    const cycle = {
+      date: candidate.date,
+      scanned: ["TSLA"],
+      candidates: [mover],
+      skipped: [],
+      gated: null,
+    };
+    await service.processCycle(cycle);
+    expect(createTradeCard).not.toHaveBeenCalled();
+    expect(logEvent).toHaveBeenCalledWith(
+      "candidate.skipped",
+      "demo",
+      null,
+      expect.objectContaining({
+        reason: "Market-mover cards require an open regular market.",
+      }),
+    );
+    clock.marketClock.mockResolvedValue({
+      now_new_york: "2026-10-19 09:45",
+      date: today,
+      calendar_known: true,
+      open: true,
+      closes: "16:00",
+      reason: "regular session",
+    });
+    vi.setSystemTime(new Date("2026-10-19T13:45:00Z"));
+    mover.moverData.updatedAt = Date.now();
+    mover.moverData.quoteUpdatedAt = Date.now();
+    await service.processCycle(cycle);
+    expect(createTradeCard).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ source: "Massive", change_pct: 8 }),
+    );
+    createTradeCard.mockClear();
+    await service.processCycle({
+      ...cycle,
+      candidates: [
+        {
+          ...mover,
+          moverData: { ...mover.moverData, updatedAt: Date.now() - 180_000 },
+        },
+      ],
+    });
+    expect(createTradeCard).not.toHaveBeenCalled();
+    await service.processCycle({
+      ...cycle,
+      candidates: [
+        {
+          ...mover,
+          moverData: {
+            ...mover.moverData,
+            quoteUpdatedAt: Date.now() - 180_000,
+          },
+        },
+      ],
+    });
+    expect(createTradeCard).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2026-10-19T17:00:00Z"));
+    clock.marketClock.mockResolvedValue({
+      now_new_york: "2026-10-19 13:00",
+      date: today,
+      calendar_known: true,
+      open: true,
+      closes: "13:00",
+      reason: "regular session",
+    });
+    mover.moverData.updatedAt = Date.now();
+    mover.moverData.quoteUpdatedAt = Date.now();
+    await service.processCycle(cycle);
+    expect(createTradeCard).not.toHaveBeenCalled();
+  });
+
   it("expires cards through the audited worker RPC", async () => {
     const expireCards = vi.fn(async () => 2);
     const service = new CandidateCardService(
@@ -347,6 +460,24 @@ describe("approval card service", () => {
 });
 
 describe("email notifier", () => {
+  it("clearly labels a market-mover approval email", async () => {
+    const sent: Parameters<MailTransport["sendMail"]>[0][] = [];
+    const notifier = new EmailNotifier(
+      "worker@example.test",
+      "owner@example.test",
+      {
+        sendMail: async (message) => sent.push(message),
+      },
+    );
+    await notifier.send(
+      { ...baseCard, candidate_source: "market_mover" },
+      "https://bot.example/approve",
+      "https://bot.example/reject",
+    );
+    expect(sent[0]?.subject).toContain("[MARKET MOVER]");
+    expect(sent[0]?.html).toContain("MARKET MOVER");
+  });
+
   it("uses SMTP_FROM as the sender, separately from SMTP authentication", () => {
     const notifier = EmailNotifier.fromEnvironment({
       SMTP_HOST: "smtp.resend.com",

@@ -51,6 +51,7 @@ const testConfig: BotConfig = {
     setups: ["breakout_20d"],
   },
   watchlist: { source: "supabase" },
+  marketMovers: { enabled: false },
   card: { expiryMinutes: 5, maxPriceDriftPct: 0.3 },
   risk: {
     dailyLossLimitGbp: 50,
@@ -161,7 +162,9 @@ describe("daily risk monitor failures", () => {
       "broker unreachable",
     );
     expect(
-      haltDay.mock.calls.filter(([, , reason]) => reason === "broker unreachable"),
+      haltDay.mock.calls.filter(
+        ([, , reason]) => reason === "broker unreachable",
+      ),
     ).toHaveLength(2);
   });
 });

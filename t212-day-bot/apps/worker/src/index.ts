@@ -11,7 +11,9 @@ import {
   loadApprovalCardConfiguration,
 } from "./card-service.js";
 import { ExecutionService } from "./execution-service.js";
-import { createNotifier } from "./notifier.js";
+import { createNotifier, EmailNotifier } from "./notifier.js";
+import { MarketMovers } from "./market-movers.js";
+import { PremarketMovers } from "./premarket-movers.js";
 import { PackBridge } from "./pack-bridge.js";
 import { purgeExpiredRecords } from "./purge.js";
 import { RiskMonitor } from "./risk-monitor.js";
@@ -92,6 +94,12 @@ if (offline) {
   }
 
   const pipeline = createLivePipeline(startup.config, startup.environment);
+  const movers = startup.config.marketMovers.enabled
+    ? new MarketMovers(process.env.MASSIVE_API_KEY ?? "")
+    : undefined;
+  if (movers !== undefined) {
+    pipeline.options.movers = movers;
+  }
   const { rpc, broker } = pipeline.options;
   if (rpc === undefined || broker === undefined) {
     throw new Error(
@@ -104,6 +112,26 @@ if (offline) {
     getSupportedUsTickerSnapshot(instruments),
   );
   const pack = new PackBridge();
+  if (movers !== undefined) {
+    const premarket = new PremarketMovers(
+      movers,
+      broker,
+      rpc,
+      pack,
+      EmailNotifier.fromEnvironment(process.env),
+      startup.environment,
+    );
+    run(
+      () => premarket.tick(new Date(), true),
+      "Pre-market movers scan failed",
+    );
+    timers.push(
+      setInterval(
+        () => run(() => premarket.tick(), "Pre-market movers scan failed"),
+        60_000,
+      ),
+    );
+  }
   const cardService = new CandidateCardService(
     rpc,
     createNotifier(startup.config),

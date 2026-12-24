@@ -288,6 +288,16 @@ export const candidateSchema = z
     news: z.array(newsItemSchema),
     environment: z.enum(["demo", "live"]),
     dataSource: z.enum(["offline-fixture", "live-yahoo"]),
+    candidateSource: z.enum(["watchlist", "market_mover"]).optional(),
+    moverData: z
+      .object({
+        price: z.number().positive(),
+        changePct: z.number().finite(),
+        volume: z.number().nonnegative(),
+        updatedAt: z.number().positive(),
+        quoteUpdatedAt: z.number().positive(),
+      })
+      .optional(),
   })
   .strict();
 
