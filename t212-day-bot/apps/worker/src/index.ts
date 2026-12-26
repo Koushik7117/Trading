@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "@t212/core";
 import { getSupportedUsTickerSnapshot } from "@t212/t212";
+import { createStopReplacementService } from "./stop-replacement-setup.js";
 import {
   createOfflinePipeline,
   createLivePipeline,
@@ -139,6 +140,14 @@ if (offline) {
     startup.environment,
     loadApprovalCardConfiguration(),
   );
+  const stops = await createStopReplacementService(
+    rpc,
+    broker,
+    pack,
+    cardService,
+    startup.config,
+    startup.environment,
+  );
   const executionService = new ExecutionService(
     rpc,
     broker,
@@ -146,6 +155,7 @@ if (offline) {
     cardService,
     startup.config,
     startup.environment,
+    stops,
   );
   const riskMonitor = new RiskMonitor(
     rpc,
@@ -154,6 +164,9 @@ if (offline) {
     cardService,
     startup.config,
     startup.environment,
+    stops === undefined
+      ? undefined
+      : () => stops.rpc.getStopCoverage(startup.environment),
   );
 
   await riskMonitor.tick();
@@ -168,6 +181,15 @@ if (offline) {
       30_000,
     ),
   );
+
+  if (stops !== undefined) {
+    timers.push(
+      setInterval(
+        () => run(() => stops.propose(), "Dynamic stop check failed"),
+        15_000,
+      ),
+    );
+  }
 
   const purge = async (): Promise<void> => {
     const purged = await purgeExpiredRecords(

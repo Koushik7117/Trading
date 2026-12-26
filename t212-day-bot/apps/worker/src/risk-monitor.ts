@@ -3,6 +3,7 @@ import {
   type BotConfig,
   type BotRpcApi,
   type Json,
+  type StopCoverageRow,
   type TradingEnvironment,
 } from "@t212/core";
 import {
@@ -55,6 +56,7 @@ export class RiskMonitor {
     readonly cards: RiskCardService,
     readonly config: BotConfig,
     readonly environment: TradingEnvironment,
+    readonly stopCoverage?: () => Promise<readonly StopCoverageRow[]>,
   ) {}
 
   async tick(now = new Date()): Promise<void> {
@@ -147,7 +149,7 @@ export class RiskMonitor {
       const cards = await this.rpc.getExecutionCards(this.environment);
       const committedRiskGbp = calculateCommittedRiskGbp(
         positions,
-        pendingOrders,
+        withStopCoverage(pendingOrders, (await this.stopCoverage?.()) ?? []),
         gbpUsd,
       );
       const equityGbp = convertToGbp(
@@ -488,6 +490,39 @@ export class RiskMonitor {
     }
     return price;
   }
+}
+
+// A stop being replaced is briefly absent at Trading 212. Count its old price
+// so the gap does not register as an unprotected position and halt the day.
+export function withStopCoverage(
+  pendingOrders: readonly T212Order[],
+  coverage: readonly StopCoverageRow[],
+): T212Order[] {
+  const stops = coverage
+    .map((row) => ({
+      row,
+      ticker: `${row.ticker.toUpperCase()}_US_EQ`,
+    }))
+    .filter(
+      ({ ticker }) =>
+        !pendingOrders.some(
+          (order) =>
+            order.ticker.toUpperCase() === ticker &&
+            order.side === "SELL" &&
+            order.type.toUpperCase().includes("STOP"),
+        ),
+    )
+    .map(
+      ({ row, ticker }) =>
+        ({
+          ticker,
+          side: "SELL",
+          type: "STOP",
+          quantity: -row.quantity,
+          stopPrice: row.stop_price,
+        }) as T212Order,
+    );
+  return [...pendingOrders, ...stops];
 }
 
 export function calculateCommittedRiskGbp(

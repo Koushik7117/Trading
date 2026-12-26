@@ -25,8 +25,22 @@ export interface ExitCardProposal {
   ticker: string;
   quantity: number;
   referencePrice: number;
-  setupName: "target-exit" | "flat-by-close" | "risk-flatten";
+  setupName:
+    | "target-exit"
+    | "flat-by-close"
+    | "risk-flatten"
+    | `emergency-exit-${string}`;
   reason: string;
+}
+
+interface StopChangeFields {
+  ticker: string;
+  quantity: number;
+  newStopPrice: number;
+  oldStopPrice: number;
+  oldBrokerOrderId: string;
+  parentCardId: string;
+  targetPrice: number;
 }
 
 interface CanonicalOrderFields {
@@ -96,6 +110,28 @@ export class CandidateCardService {
 
   async notifyAlert(subject: string, message: string): Promise<void> {
     await this.notifier.sendAlert(this.environment, subject, message);
+  }
+
+  /** Issues a one-time token for a proposed card and emails it. */
+  async notifyApproval(cardId: string): Promise<void> {
+    const rawToken = signApprovalToken(
+      cardId,
+      this.approval.hmacSecret,
+      this.config.card.expiryMinutes,
+    );
+    const [card] = await this.rpc.markTradeCardNotified(
+      cardId,
+      rawToken,
+      this.config.card.expiryMinutes,
+    );
+    if (card === undefined) {
+      throw new Error(`Notification RPC returned no card for ${cardId}.`);
+    }
+    await this.notifier.send(
+      card,
+      approvalUrl(this.approval.baseUrl, cardId, rawToken, "approve"),
+      approvalUrl(this.approval.baseUrl, cardId, rawToken, "reject"),
+    );
   }
 
   async createExitCard(proposal: ExitCardProposal): Promise<string | null> {
@@ -425,6 +461,12 @@ export function canonicalOrderFields(
 export function fingerprintOrder(fields: CanonicalOrderFields): string {
   return createHash("sha256")
     .update(canonicalJson(fields), "utf8")
+    .digest("hex");
+}
+
+export function fingerprintStopChange(fields: StopChangeFields): string {
+  return createHash("sha256")
+    .update(canonicalJson({ kind: "stop_replace", ...fields }), "utf8")
     .digest("hex");
 }
 

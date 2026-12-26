@@ -5,6 +5,7 @@ import {
   assessDailyRisk,
   calculateCommittedRiskGbp,
   RiskMonitor,
+  withStopCoverage,
 } from "./risk-monitor.js";
 
 const position: T212Position = {
@@ -52,6 +53,7 @@ const testConfig: BotConfig = {
   },
   watchlist: { source: "supabase" },
   marketMovers: { enabled: false },
+  dynamicStop: { enabled: false, stepPercent: 2 },
   card: { expiryMinutes: 5, maxPriceDriftPct: 0.3 },
   risk: {
     dailyLossLimitGbp: 50,
@@ -82,6 +84,20 @@ describe("daily committed risk", () => {
     expect(calculateCommittedRiskGbp([position], [protectiveStop], 1.25)).toBe(
       512,
     );
+  });
+
+  it("counts a stop that is mid-replacement only while the broker has none", () => {
+    const coverage = [{ ticker: "AAPL", quantity: 10, stop_price: 90 }];
+    expect(
+      calculateCommittedRiskGbp(
+        [position],
+        withStopCoverage([], coverage),
+        1.25,
+      ),
+    ).toBe(80);
+    expect(withStopCoverage([protectiveStop], coverage)).toEqual([
+      protectiveStop,
+    ]);
   });
 
   it("applies soft and hard limits to P&L after committed stop risk", () => {

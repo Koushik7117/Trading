@@ -10,3 +10,9 @@ export type ExecutionIntentRow = Tables["execution_intents"]["Row"];
 export type AuditLogRow = Tables["audit_log"]["Row"];
 export type PositionSnapshotRow = Tables["dashboard_positions"]["Row"];
 export type SupportedTickerRow = Tables["supported_tickers"]["Row"];
+export type {
+  StopCoverageRow,
+  StopReplacementRecord,
+  StopReplacementRow,
+  StopReplacementState,
+} from "./database.generated.js";

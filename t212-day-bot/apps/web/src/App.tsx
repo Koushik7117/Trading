@@ -303,6 +303,7 @@ function TradeCard({
     : [];
   const expired = secondsRemaining === 0;
   const mover = readMoverData(card.mover_data);
+  const stopChange = card.card_kind === "stop_replace";
 
   return (
     <section className="panel card-panel">
@@ -313,7 +314,8 @@ function TradeCard({
             <span className="mover-badge">Market mover</span>
           )}
           <h2>
-            {card.side.toUpperCase()} {card.quantity} {card.ticker}
+            {stopChange ? "RAISE STOP" : card.side.toUpperCase()}{" "}
+            {card.quantity} {card.ticker}
           </h2>
         </div>
         <span className="status-pill">{card.environment.toUpperCase()}</span>
@@ -334,50 +336,82 @@ function TradeCard({
         ) : (
           <p>Market-mover snapshot details are unavailable.</p>
         ))}
-      <dl className="trade-details">
-        <div>
-          <dt>Reference price</dt>
-          <dd>{formatUsd(card.reference_price)}</dd>
-        </div>
-        <div>
-          <dt>Entry type</dt>
-          <dd>
-            {card.entry_type}
-            {card.limit_price === null
-              ? ""
-              : ` · ${formatUsd(card.limit_price)}`}
-          </dd>
-        </div>
-        <div>
-          <dt>Stop</dt>
-          <dd>{formatMaybeUsd(card.stop_price)}</dd>
-        </div>
-        <div>
-          <dt>Target</dt>
-          <dd>{formatMaybeUsd(card.target_price)}</dd>
-        </div>
-        <div>
-          <dt>Maximum loss</dt>
-          <dd>£{card.max_loss_gbp.toFixed(2)}</dd>
-        </div>
-        <div>
-          <dt>Time Machine target odds</dt>
-          <dd>
-            {card.time_machine_odds === null
-              ? "Not available"
-              : `${card.time_machine_odds.toFixed(2)}%`}
-          </dd>
-        </div>
-        <div>
-          <dt>Expires in</dt>
-          <dd>{formatCountdown(secondsRemaining)}</dd>
-        </div>
-      </dl>
+      {stopChange ? (
+        <>
+          <p>
+            Approving cancels the current stop and places the new one. If that
+            fails, the old stop is restored. This never sells at market. The
+            position is briefly unprotected during the change.
+          </p>
+          <dl className="trade-details">
+            <div>
+              <dt>Current stop</dt>
+              <dd>{formatMaybeUsd(card.previous_stop_price ?? null)}</dd>
+            </div>
+            <div>
+              <dt>New stop</dt>
+              <dd>{formatMaybeUsd(card.stop_price)}</dd>
+            </div>
+            <div>
+              <dt>Target</dt>
+              <dd>{formatMaybeUsd(card.target_price)}</dd>
+            </div>
+            <div>
+              <dt>Last trade when proposed</dt>
+              <dd>{formatUsd(card.reference_price)}</dd>
+            </div>
+            <div>
+              <dt>Expires in</dt>
+              <dd>{formatCountdown(secondsRemaining)}</dd>
+            </div>
+          </dl>
+        </>
+      ) : (
+        <dl className="trade-details">
+          <div>
+            <dt>Reference price</dt>
+            <dd>{formatUsd(card.reference_price)}</dd>
+          </div>
+          <div>
+            <dt>Entry type</dt>
+            <dd>
+              {card.entry_type}
+              {card.limit_price === null
+                ? ""
+                : ` · ${formatUsd(card.limit_price)}`}
+            </dd>
+          </div>
+          <div>
+            <dt>Stop</dt>
+            <dd>{formatMaybeUsd(card.stop_price)}</dd>
+          </div>
+          <div>
+            <dt>Target</dt>
+            <dd>{formatMaybeUsd(card.target_price)}</dd>
+          </div>
+          <div>
+            <dt>Maximum loss</dt>
+            <dd>£{card.max_loss_gbp.toFixed(2)}</dd>
+          </div>
+          <div>
+            <dt>Time Machine target odds</dt>
+            <dd>
+              {card.time_machine_odds === null
+                ? "Not available"
+                : `${card.time_machine_odds.toFixed(2)}%`}
+            </dd>
+          </div>
+          <div>
+            <dt>Expires in</dt>
+            <dd>{formatCountdown(secondsRemaining)}</dd>
+          </div>
+        </dl>
+      )}
       <p className="fingerprint">
         Order fingerprint <code>{card.fingerprint}</code>
       </p>
-      <h3>Top headlines</h3>
-      {headlines.length ? (
+      {stopChange ? null : <h3>Top headlines</h3>}
+      {stopChange ? null : headlines.length ? (
         <ul className="headlines">
           {headlines.map((headline, index) => (
             <li key={`${headline.title}-${index}`}>

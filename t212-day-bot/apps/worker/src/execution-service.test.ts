@@ -644,6 +644,43 @@ describe("execution service", () => {
     expect(broker.placeStopOrder).not.toHaveBeenCalled();
   });
 
+  it("holds sells and leaves the parent stop alone while a replacement is locked", async () => {
+    const sell = {
+      ...makeCard("approved"),
+      id: "00000000-0000-4000-8000-000000000002",
+      side: "sell",
+    };
+    const rpc = makeRpc({
+      getExecutionCards: async () => [makeCard("protected"), sell],
+    });
+    const claim = vi.spyOn(rpc, "claimApprovedCard");
+    const broker = makeBroker();
+    const notifyAlert = vi.fn(async () => undefined);
+    const service = new ExecutionService(
+      rpc,
+      broker,
+      makePack(),
+      { ...cardActions, notifyAlert },
+      config,
+      "demo",
+      {
+        tick: async () => ({
+          parentCardIds: new Set([cardId]),
+          tickers: new Set(["TSLA"]),
+        }),
+      },
+    );
+
+    await service.tick(now);
+    await service.tick(now);
+
+    expect(claim).not.toHaveBeenCalled();
+    expect(broker.cancelOrder).not.toHaveBeenCalled();
+    expect(broker.placeMarketOrder).not.toHaveBeenCalled();
+    expect(broker.placeStopOrder).not.toHaveBeenCalled();
+    expect(notifyAlert).toHaveBeenCalledTimes(1);
+  });
+
   it("does not submit orders for a card that has not been approved", async () => {
     const broker = makeBroker();
     const service = new ExecutionService(

@@ -39,6 +39,20 @@ export const botConfigSchema = z
       .object({ enabled: z.boolean() })
       .strict()
       .default(() => ({ enabled: false })),
+    dynamicStop: z
+      .object({
+        enabled: z.boolean(),
+        stepPercent: z
+          .number()
+          .positive()
+          .max(50)
+          .refine(
+            (value) => Math.abs(value * 1e4 - Math.round(value * 1e4)) < 1e-8,
+            "Use at most four decimal places.",
+          ),
+      })
+      .strict()
+      .default(() => ({ enabled: false, stepPercent: 2 })),
     card: z
       .object({
         expiryMinutes: z.number().int().min(1).max(1440),

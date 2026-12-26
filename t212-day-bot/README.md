@@ -249,6 +249,45 @@ Telegram is not yet enabled. Adding `telegram` to `notify.channels` deliberately
 fails worker startup with a clear error; do not add Telegram credentials until
 the notifier is implemented. No chat-based approval is supported.
 
+### Dynamic stop-loss (demo only)
+
+With `dynamicStop.enabled` and `stepPercent` 2, a protected position whose last
+trade reaches 4% above the average fill price is offered a stop 2% above it; 6%
+moves it to 4%, and so on. One setting applies to all orders.
+
+**Setup**
+
+1. Run `supabase/migrations/20261226160000_dynamic_stop_replacement.sql` in the
+   Supabase SQL Editor.
+2. Set `ALPACA_API_KEY_ID` and `ALPACA_API_SECRET_KEY` in `.env`. Market data
+   comes from `data.alpaca.markets` (free IEX feed), not the paper trading URL.
+   Never share credentials in chat, browser variables, or source control.
+3. Build and restart the single worker.
+
+**Behaviour**
+
+- Every stop change needs its own approval card. Data must be under 20 seconds
+  old, and the bid at least 0.5% above the stop.
+- After approval the worker cancels the old stop, waits for Trading 212 to
+  confirm, then places the new one. If that is rejected it restores the old stop.
+- While this runs, approved sell cards for the ticker wait. Sell cards remain
+  market orders, and a sell already approved or executing takes priority.
+- Progress is stored in `stop_replacements`, so a restarted worker continues
+  where it stopped. An unconfirmed submission is looked up, never resent.
+- If no stop can be confirmed, the day is halted, you are alerted, and an
+  emergency sell card is emailed. Nothing is sold without approval.
+
+**Limits**
+
+- The position is briefly unprotected between cancel and replace, and stops can
+  fill below their price on gaps.
+- IEX is one exchange; its bid may differ from the price that triggers a
+  Trading 212 stop.
+- If an uncertain replacement stays locked, check Trading 212 first (cancel any
+  stray stop), then run in the SQL Editor:
+  `select app_private.resolve_stop_replacement('<replacement id>', 'note');`
+  This marks the position unprotected and triggers the emergency sell card.
+
 ## Order execution and daily risk (Phase 5)
 
 The worker claims only approved, unexpired cards. It rechecks the kill switch,
@@ -359,11 +398,11 @@ Each `purge` entry in `config/bot.config.json` has `enabled` and
 `retentionDays` (default: disabled, 1 day). The worker purges the current
 environment at startup and then hourly. Deletion is permanent.
 
-| Entry               | Deletes                                                               |
-| ------------------- | --------------------------------------------------------------------- |
-| `auditLog`          | Audit events older than the retention period                          |
-| `approvals`         | Approvals of rejected, expired, closed, or failed cards               |
-| `executionIntents`  | Submitted or rejected intents of those finished cards                 |
+| Entry               | Deletes                                                                |
+| ------------------- | ---------------------------------------------------------------------- |
+| `auditLog`          | Audit events older than the retention period                           |
+| `approvals`         | Approvals of rejected, expired, closed, or failed cards                |
+| `executionIntents`  | Submitted or rejected intents of those finished cards                  |
 | `expiredTradeCards` | Expired cards without orders or intents, together with their approvals |
 
 ### Go-live checklist

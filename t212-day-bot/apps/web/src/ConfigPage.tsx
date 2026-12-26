@@ -47,6 +47,8 @@ const fieldHelp: Record<string, string> = {
     "Maximum whole shares per trade. For example, 2 limits a candidate to two shares, even if other limits permit more.",
   "risk.minRewardRisk":
     "Minimum planned reward-to-risk ratio. For example, 2 requires planned reward of at least twice the planned risk; it does not guarantee returns.",
+  "dynamicStop.stepPercent":
+    "With 2: at 4% above the fill price the stop moves to 2% above it, at 6% to 4%, and so on. Applies to all orders. Restart the worker after saving.",
   "card.expiryMinutes":
     "How long a new approval card remains valid, from 1 to 1,440 minutes. For example, 5 gives five minutes to act.",
   "card.maxPriceDriftPct":
@@ -288,6 +290,15 @@ export default function ConfigPage({
                   label="Market movers"
                   path="marketMovers.enabled"
                   description="Discover top gainers without changing the watchlist."
+                />
+                <FieldToggle
+                  label="Dynamic stop-loss"
+                  path="dynamicStop.enabled"
+                  description="Demo only. Email an approval card to raise the stop as price rises."
+                />
+                <NumberField
+                  label="Percentage-point step"
+                  path="dynamicStop.stepPercent"
                 />
               </Section>
               <Section title="Risk limits">

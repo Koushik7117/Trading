@@ -521,7 +521,10 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
                       <span className="mover-badge">Market mover</span>
                     )}
                     <h3>
-                      {card.side.toUpperCase()} {card.quantity} {card.ticker}
+                      {card.card_kind === "stop_replace"
+                        ? "RAISE STOP"
+                        : card.side.toUpperCase()}{" "}
+                      {card.quantity} {card.ticker}
                     </h3>
                   </div>
                   <span className="status-pill">
@@ -529,14 +532,31 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
                   </span>
                 </div>
                 <dl className="compact-details">
-                  <div>
-                    <dt>Reference</dt>
-                    <dd>{formatUsd(card.reference_price)}</dd>
-                  </div>
-                  <div>
-                    <dt>Maximum loss</dt>
-                    <dd>£{card.max_loss_gbp.toFixed(2)}</dd>
-                  </div>
+                  {card.card_kind === "stop_replace" ? (
+                    <div>
+                      <dt>Stop change</dt>
+                      <dd>
+                        {card.previous_stop_price == null
+                          ? "—"
+                          : formatUsd(card.previous_stop_price)}
+                        {" → "}
+                        {card.stop_price === null
+                          ? "—"
+                          : formatUsd(card.stop_price)}
+                      </dd>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <dt>Reference</dt>
+                        <dd>{formatUsd(card.reference_price)}</dd>
+                      </div>
+                      <div>
+                        <dt>Maximum loss</dt>
+                        <dd>£{card.max_loss_gbp.toFixed(2)}</dd>
+                      </div>
+                    </>
+                  )}
                   <div>
                     <dt>Expires in</dt>
                     <dd>{countdown}</dd>

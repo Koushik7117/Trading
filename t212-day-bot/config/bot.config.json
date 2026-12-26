@@ -20,6 +20,10 @@
   "marketMovers": {
     "enabled": true
   },
+  "dynamicStop": {
+    "enabled": true,
+    "stepPercent": 2
+  },
   "card": {
     "expiryMinutes": 8,
     "maxPriceDriftPct": 2

@@ -11,6 +11,7 @@ export {
   createWorkerRpcApi,
   SupabaseRpcError,
   type BotRpcApi,
+  type StopRpcApi,
 } from "./rpc.js";
 export type {
   AuditLogRow,
@@ -20,6 +21,10 @@ export type {
   Json,
   OrderRow,
   PositionSnapshotRow,
+  StopCoverageRow,
+  StopReplacementRecord,
+  StopReplacementRow,
+  StopReplacementState,
   SupportedTickerRow,
   TradeCardRow,
   WatchlistRow,

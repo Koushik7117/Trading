@@ -7,6 +7,10 @@ import type {
   Json,
   OrderRow,
   PositionSnapshotRow,
+  StopCoverageRow,
+  StopReplacementRecord,
+  StopReplacementRow,
+  StopReplacementState,
   TradeCardRow,
   WatchlistRow,
 } from "./database.types.js";
@@ -45,6 +49,8 @@ const retryableWorkerReads = new Set([
   "rpc_get_orders_for_environment",
   "rpc_get_kill_switch",
   "rpc_get_safety_checks",
+  "rpc_get_stop_replacements",
+  "rpc_get_stop_coverage",
 ]);
 const workerRpcTimeoutMs = 5_000;
 const workerReadRetryDelaysMs = [250, 750];
@@ -243,6 +249,31 @@ export interface BotRpcApi {
     before?: string | null,
     environment?: TradingEnvironment,
   ): Promise<AuditLogRow[]>;
+}
+
+export interface StopRpcApi {
+  createStopChangeCard(
+    args: Database["public"]["Functions"]["rpc_create_stop_change_card"]["Args"],
+  ): Promise<string[]>;
+  getStopReplacements(
+    environment: TradingEnvironment,
+  ): Promise<StopReplacementRow[]>;
+  getStopCoverage(environment: TradingEnvironment): Promise<StopCoverageRow[]>;
+  claimStopReplacement(id: string): Promise<StopReplacementRecord[]>;
+  advanceStopReplacement(
+    id: string,
+    expectedState: StopReplacementState,
+    newState: StopReplacementState,
+    errorMessage?: string | null,
+  ): Promise<StopReplacementRecord[]>;
+  finishStopReplacement(
+    id: string,
+    expectedState: StopReplacementState,
+    outcome: StopReplacementState,
+    brokerOrderId?: string | null,
+    message?: string | null,
+  ): Promise<StopReplacementRecord[]>;
+  completeStopFollowup(id: string): Promise<boolean>;
 }
 
 export interface BrowserRpcApi extends BotRpcApi {
@@ -448,10 +479,56 @@ function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
   };
 }
 
+function createStopRpcMethods(client: SupabaseClient<Database>): StopRpcApi {
+  return {
+    createStopChangeCard: (args) =>
+      unwrapRpc(client.rpc("rpc_create_stop_change_card", args)),
+    getStopReplacements: (environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_stop_replacements", {
+          p_environment: environment,
+        }),
+      ),
+    getStopCoverage: (environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_stop_coverage", { p_environment: environment }),
+      ),
+    claimStopReplacement: (id) =>
+      unwrapRpc(client.rpc("rpc_claim_stop_replacement", { p_id: id })),
+    advanceStopReplacement: (id, expectedState, newState, errorMessage) =>
+      unwrapRpc(
+        client.rpc("rpc_advance_stop_replacement", {
+          p_id: id,
+          p_expected_state: expectedState,
+          p_new_state: newState,
+          p_error_message: errorMessage ?? null,
+        }),
+      ),
+    finishStopReplacement: (
+      id,
+      expectedState,
+      outcome,
+      brokerOrderId,
+      message,
+    ) =>
+      unwrapRpc(
+        client.rpc("rpc_finish_stop_replacement", {
+          p_id: id,
+          p_expected_state: expectedState,
+          p_outcome: outcome,
+          p_broker_order_id: brokerOrderId ?? null,
+          p_message: message ?? null,
+        }),
+      ),
+    completeStopFollowup: (id) =>
+      unwrapRpc(client.rpc("rpc_complete_stop_followup", { p_id: id })),
+  };
+}
+
 export function createWorkerRpcApi(
   supabaseUrl: string,
   serviceRoleKey: string,
-): BotRpcApi {
+): BotRpcApi & StopRpcApi {
   const client = createClient<Database>(supabaseUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
@@ -460,7 +537,7 @@ export function createWorkerRpcApi(
     },
     global: { fetch: workerRpcFetch(supabaseUrl) },
   });
-  return createRpcMethods(client);
+  return { ...createRpcMethods(client), ...createStopRpcMethods(client) };
 }
 
 export function createBrowserRpcApi(

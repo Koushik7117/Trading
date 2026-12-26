@@ -37,6 +37,54 @@ export type TradeCardRow = {
   candidate_date: string;
   created_at: string;
   updated_at: string;
+  card_kind?: "order" | "stop_replace";
+  previous_stop_price?: number | null;
+  stop_change?: Json | null;
+};
+
+export type StopReplacementState =
+  | "proposed"
+  | "claimed"
+  | "cancelling"
+  | "cancelled"
+  | "submitting_new"
+  | "submitting_restore"
+  | "completed"
+  | "restored"
+  | "aborted"
+  | "stop_filled"
+  | "unprotected";
+
+export type StopReplacementRecord = {
+  id: string;
+  card_id: string;
+  parent_card_id: string;
+  environment: string;
+  ticker: string;
+  quantity: number;
+  old_stop_price: number;
+  new_stop_price: number;
+  old_broker_order_id: string;
+  new_broker_order_id: string | null;
+  restore_broker_order_id: string | null;
+  state: StopReplacementState;
+  error_message: string | null;
+  followup_done: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StopReplacementRow = StopReplacementRecord & {
+  card_status: string;
+  card_expires_at: string | null;
+  card_fingerprint: string;
+  target_price: number | null;
+};
+
+export type StopCoverageRow = {
+  ticker: string;
+  quantity: number;
+  stop_price: number;
 };
 
 export type OrderRow = {
@@ -535,6 +583,56 @@ export type Database = {
       };
       rpc_sync_supported_tickers: {
         Args: { p_environment: string; p_tickers: Json };
+        Returns: boolean;
+      };
+      rpc_create_stop_change_card: {
+        Args: {
+          p_environment: string;
+          p_parent_card_id: string;
+          p_quantity: number;
+          p_reference_price: number;
+          p_old_stop_price: number;
+          p_new_stop_price: number;
+          p_old_broker_order_id: string;
+          p_setup_name: string;
+          p_fingerprint: string;
+          p_stop_change: Json;
+        };
+        Returns: string[];
+      };
+      rpc_get_stop_replacements: {
+        Args: { p_environment: string };
+        Returns: StopReplacementRow[];
+      };
+      rpc_get_stop_coverage: {
+        Args: { p_environment: string };
+        Returns: StopCoverageRow[];
+      };
+      rpc_claim_stop_replacement: {
+        Args: { p_id: string };
+        Returns: StopReplacementRecord[];
+      };
+      rpc_advance_stop_replacement: {
+        Args: {
+          p_id: string;
+          p_expected_state: StopReplacementState;
+          p_new_state: StopReplacementState;
+          p_error_message?: string | null;
+        };
+        Returns: StopReplacementRecord[];
+      };
+      rpc_finish_stop_replacement: {
+        Args: {
+          p_id: string;
+          p_expected_state: StopReplacementState;
+          p_outcome: StopReplacementState;
+          p_broker_order_id?: string | null;
+          p_message?: string | null;
+        };
+        Returns: StopReplacementRecord[];
+      };
+      rpc_complete_stop_followup: {
+        Args: { p_id: string };
         Returns: boolean;
       };
     };

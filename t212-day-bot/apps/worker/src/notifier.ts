@@ -86,6 +86,10 @@ export class EmailNotifier implements Notifier {
     approveUrl: string,
     rejectUrl: string,
   ): Promise<void> {
+    if (card.card_kind === "stop_replace") {
+      await this.#sendStopChange(card, approveUrl, rejectUrl);
+      return;
+    }
     const environment = card.environment.toUpperCase();
     const moverLabel =
       card.candidate_source === "market_mover" ? " [MARKET MOVER]" : "";
@@ -168,6 +172,76 @@ export class EmailNotifier implements Notifier {
         from: this.from,
         to: this.to,
         subject,
+        text,
+        html,
+      });
+    } catch (cause) {
+      throw new NotificationDeliveryError(
+        `Could not deliver the approval email for card ${card.id}.`,
+        card.id,
+        { cause },
+      );
+    }
+  }
+
+  async #sendStopChange(
+    card: TradeCardRow,
+    approveUrl: string,
+    rejectUrl: string,
+  ): Promise<void> {
+    const environment = card.environment.toUpperCase();
+    const change = `${formatMaybeMoney(card.previous_stop_price ?? null)} → ${formatMaybeMoney(card.stop_price)}`;
+    const headline = `RAISE STOP ${card.quantity} ${card.ticker} ${change}`;
+    const market = stopChangeMarket(card.stop_change);
+    const details: [string, string][] = [
+      ["Current stop", formatMaybeMoney(card.previous_stop_price ?? null)],
+      ["New stop", formatMaybeMoney(card.stop_price)],
+      ["Target", formatMaybeMoney(card.target_price)],
+      ["Fill price", formatMaybeMoney(market.fill_price)],
+      ["Last trade (IEX)", formatMaybeMoney(market.trade_price)],
+      [
+        "Bid / ask (IEX)",
+        `${formatMaybeMoney(market.bid)} / ${formatMaybeMoney(market.ask)}`,
+      ],
+      [
+        "Expires",
+        card.expires_at === null ? "unknown" : formatEmailDate(card.expires_at),
+      ],
+    ];
+    const statement =
+      "Approving cancels the current stop and places the new one. If the new stop cannot be placed, the old stop is restored. This never sells at market. The position is briefly unprotected during the change, and a fast or gapping price can fill below a stop.";
+    const text = [
+      `${environment} stop change approval requested`,
+      headline,
+      "",
+      ...details.map(([label, value]) => `${label}\t${value}`),
+      "",
+      statement,
+      "",
+      `\u2713 Approve: ${approveUrl}`,
+      `\u2717 Reject: ${rejectUrl}`,
+    ].join("\n");
+    const rows = details
+      .map(
+        ([label, value]) =>
+          `<tr><th scope="row" style="padding:10px 12px;border-bottom:1px solid #d8e0e6;text-align:left;color:#536572">${escapeHtml(label)}</th><td style="padding:10px 12px;border-bottom:1px solid #d8e0e6;text-align:right">${escapeHtml(value)}</td></tr>`,
+      )
+      .join("");
+    const html = `<main style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#18232d">
+      <h1 style="font-size:24px">[${escapeHtml(environment)}] Stop change approval requested</h1>
+      <p style="padding:18px 20px;border-radius:8px;background:#fff0b3;color:#573900;font-size:24px;font-weight:700;text-align:center">${escapeHtml(headline)}</p>
+      <table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 24px">${rows}</table>
+      <p>${escapeHtml(statement)}</p>
+      <p style="margin:28px 0 0">
+        <a href="${escapeHtml(approveUrl)}" style="display:inline-block;margin:0 10px 8px 0;padding:13px 18px;border-radius:6px;background:#16834b;color:#ffffff;font-weight:700;text-decoration:none">&#10003; Approve</a>
+        <a href="${escapeHtml(rejectUrl)}" style="display:inline-block;margin:0 0 8px;padding:13px 18px;border-radius:6px;background:#b42332;color:#ffffff;font-weight:700;text-decoration:none">&#10007; Reject</a>
+      </p>
+    </main>`;
+    try {
+      await this.#transport.sendMail({
+        from: this.from,
+        to: this.to,
+        subject: `[${environment}] T212 stop approval: ${headline}`,
         text,
         html,
       });
@@ -275,6 +349,23 @@ export class MultiChannelNotifier implements Notifier {
       );
     }
   }
+}
+
+function stopChangeMarket(
+  value: unknown,
+): Record<"fill_price" | "trade_price" | "bid" | "ask", number | null> {
+  const data =
+    typeof value === "object" && value !== null
+      ? (value as Record<string, unknown>)
+      : {};
+  const read = (key: string): number | null =>
+    typeof data[key] === "number" ? data[key] : null;
+  return {
+    fill_price: read("fill_price"),
+    trade_price: read("trade_price"),
+    bid: read("bid"),
+    ask: read("ask"),
+  };
 }
 
 export function createNotifier(

@@ -18,6 +18,7 @@ import { fingerprintOrder } from "./card-service.js";
 import type { CandidateCardService } from "./card-service.js";
 import type { PackBridge } from "./pack-bridge.js";
 import { formatNewYorkTime } from "./scheduler.js";
+import type { StopReplacementService } from "./stop-replacement-service.js";
 
 const logger = createLogger();
 const maximumQuoteAgeMs = 120_000;
@@ -83,6 +84,7 @@ export class ExecutionService {
     readonly cards: ExitCardService,
     readonly config: BotConfig,
     readonly environment: TradingEnvironment,
+    readonly stops?: Pick<StopReplacementService, "tick">,
   ) {}
 
   async tick(now = new Date()): Promise<void> {
@@ -93,6 +95,8 @@ export class ExecutionService {
     try {
       await this.#retryPendingHalt();
       this.#bypassSafetyChecks = !(await this.rpc.getSafetyChecks());
+      // Stop replacements run first; their positions are locked for this tick.
+      const locked = await this.stops?.tick(now);
       const cards = await this.rpc.getExecutionCards(this.environment);
       const intents = await this.rpc.getExecutionIntents();
       const intentsByCard = groupIntents(intents);
@@ -125,8 +129,19 @@ export class ExecutionService {
         ) {
           continue;
         }
+        if (locked?.parentCardIds.has(card.id) === true) {
+          continue;
+        }
         try {
           const cardIntents = intentsByCard.get(card.id) ?? [];
+          if (
+            card.status === "approved" &&
+            card.side === "sell" &&
+            locked?.tickers.has(card.ticker.toUpperCase()) === true
+          ) {
+            await this.#alertExitOnHold(card);
+            continue;
+          }
           if (card.status === "approved") {
             if (cardIntents.length > 0) {
               await this.#failClosed(
@@ -204,6 +219,18 @@ export class ExecutionService {
     } finally {
       this.#running = false;
     }
+  }
+
+  async #alertExitOnHold(card: TradeCardRow): Promise<void> {
+    const key = `exit-on-hold:${card.id}`;
+    if (this.#alertedErrors.has(key)) {
+      return;
+    }
+    await this.cards.notifyAlert(
+      "Sell card on hold",
+      `${card.ticker}: a stop replacement is in progress. The approved sell will run afterwards if it has not expired.`,
+    );
+    this.#alertedErrors.add(key);
   }
 
   async #executeApproved(card: TradeCardRow, now: Date): Promise<void> {
@@ -1432,7 +1459,7 @@ function findIntent(
   return matching[0] ?? null;
 }
 
-function normalizedStatus(
+export function normalizedStatus(
   status: string,
 ): "pending" | "filled" | "cancelled" | "rejected" {
   const normalized = status.toUpperCase().replaceAll(" ", "_");
@@ -1457,7 +1484,7 @@ function normalizedStatus(
   );
 }
 
-function filledQuantity(order: T212Order, fallback = 0): number {
+export function filledQuantity(order: T212Order, fallback = 0): number {
   const quantity =
     order.filledQuantity === null || order.filledQuantity === undefined
       ? fallback
