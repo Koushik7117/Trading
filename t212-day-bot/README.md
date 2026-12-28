@@ -377,9 +377,9 @@ npm run dev --workspace @t212/web
 `127.0.0.1:8787` (set `CONTROL_PORT` to change it). It accepts only the signed-in
 `OWNER_EMAIL` account, edits `config/bot.config.json`, and starts, restarts, and
 stops the worker, reporting it as starting, running, stopping, or stopped. The
-Vite dev and preview servers proxy `/api` to it. A static deployment without the
-service can still change runtime flags, but cannot edit settings or control the
-worker. Position snapshots and the supported ticker list refresh when the worker
+Vite dev and preview servers proxy `/api` to it. A static deployment can use
+the optional Supabase relay described below; without it, settings and worker
+control remain local only. Position snapshots and the supported ticker list refresh when the worker
 runs; the timestamp in Today indicates snapshot freshness.
 Hover over a Config control or focus its question-mark help button for details
 and examples. Action buttons also have hover descriptions.
@@ -391,6 +391,33 @@ and examples. Action buttons also have hover descriptions.
   enforced.
 - A worker started in its own terminal shows as running but must be stopped
   there. Stopping the control service also stops the worker it started.
+
+#### Remote control from Vercel
+
+The deployed dashboard can send control requests through Supabase without
+exposing a port on your computer. The control service and computer must remain
+running; Vercel does not run the worker.
+
+1. Apply `supabase/migrations/20261228210000_control_relay.sql` in the
+   Supabase SQL Editor. Ensure the database owner configured with
+   `npm run configure-owner` is the same owner used to sign into the dashboard.
+2. Set `CONTROL_RELAY_ENABLED=true` in the local `.env`, which must also contain
+   `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `OWNER_EMAIL`. Never put the
+   service-role key in Vercel browser variables or source control.
+3. Restart `npm run control` (or `start-control.bat`). Only one control service
+   should run for an environment; the relay lease can take up to 30 seconds to
+   move to a restarted service.
+4. Deploy the updated web app to Vercel. Its existing `VITE_SUPABASE_URL`,
+   `VITE_SUPABASE_ANON_KEY`, `VITE_OWNER_EMAIL`, and `VITE_T212_ENV` values
+   must point to the same Supabase project, owner, and trading environment as
+   the local service. Sign in as the owner and open Config.
+
+Requests expire after 20 seconds if not claimed. A claimed request is never
+automatically replayed: if its result is uncertain, check the worker and
+configuration before trying again. Requests and responses, including config
+and worker logs, are temporarily stored in the Supabase database. The relay
+cleans up records older than ten minutes while it is running; records can
+remain longer if it is stopped. Treat the Supabase project as sensitive.
 
 ### Record purging
 

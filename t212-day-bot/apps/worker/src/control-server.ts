@@ -23,22 +23,31 @@ export interface ControlServerOptions {
 export function createControlServer(options: ControlServerOptions): Server {
   return createServer((request, response) => {
     void handle(request, response, options).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      if (error instanceof ConfigValidationError) {
-        send(response, 422, { error: message, issues: error.issues });
-      } else if (
-        error instanceof ConfigConflictError ||
-        error instanceof WorkerConflictError
-      ) {
-        send(response, 409, { error: message });
-      } else if (error instanceof SyntaxError) {
-        send(response, 400, { error: message });
-      } else {
-        options.onError(message);
-        send(response, 500, { error: message });
-      }
+      const result = controlErrorResponse(error, options.onError);
+      send(response, result.status, result.body);
     });
   });
+}
+
+export function controlErrorResponse(
+  error: unknown,
+  onError: (message: string) => void,
+) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof ConfigValidationError) {
+    return { status: 422, body: { error: message, issues: error.issues } };
+  }
+  if (
+    error instanceof ConfigConflictError ||
+    error instanceof WorkerConflictError
+  ) {
+    return { status: 409, body: { error: message } };
+  }
+  if (error instanceof SyntaxError) {
+    return { status: 400, body: { error: message } };
+  }
+  onError(message);
+  return { status: 500, body: { error: message } };
 }
 
 /** Accepts only a live Supabase session that belongs to the owner. */
@@ -80,27 +89,41 @@ async function handle(
     send(response, 401, { error: "Sign in as the owner to use bot controls." });
     return;
   }
-  const { supervisor, configPath } = options;
   const route = `${request.method} ${request.url?.split("?")[0]}`;
+  const body: unknown =
+    route === "PUT /api/config" ? await readJson(request) : null;
+  const result = await executeControlRequest(route, body, options);
+  send(response, result.status, result.body);
+}
+
+export async function executeControlRequest(
+  route: string,
+  body: unknown,
+  options: ControlServerOptions,
+): Promise<{ status: number; body: unknown }> {
+  const { supervisor, configPath } = options;
 
   if (route === "GET /api/config") {
-    send(response, 200, readConfigSnapshot(configPath));
-    return;
+    return { status: 200, body: readConfigSnapshot(configPath) };
   }
   if (route === "PUT /api/config") {
-    const body = (await readJson(request)) as {
+    const configBody = body as {
       config?: unknown;
       revision?: unknown;
+    } | null;
+    return {
+      status: 200,
+      body: saveConfig(configPath, configBody?.config, configBody?.revision),
     };
-    send(response, 200, saveConfig(configPath, body?.config, body?.revision));
-    return;
   }
   if (route === "GET /api/worker") {
-    send(response, 200, {
-      ...(await supervisor.status()),
-      environment: options.environment(),
-    });
-    return;
+    return {
+      status: 200,
+      body: {
+        ...(await supervisor.status()),
+        environment: options.environment(),
+      },
+    };
   }
 
   const action = /^POST \/api\/worker\/(start|stop|restart)$/.exec(route)?.[1];
@@ -123,13 +146,15 @@ async function handle(
       options.onError(error instanceof Error ? error.message : String(error));
     });
   } else {
-    send(response, 404, { error: "Not found" });
-    return;
+    return { status: 404, body: { error: "Not found" } };
   }
-  send(response, 202, {
-    ...(await supervisor.status()),
-    environment: options.environment(),
-  });
+  return {
+    status: 202,
+    body: {
+      ...(await supervisor.status()),
+      environment: options.environment(),
+    },
+  };
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {

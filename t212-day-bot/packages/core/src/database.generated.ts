@@ -342,6 +342,22 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      rpc_control_relay_submit: {
+        Args: { p_environment: string; p_operation: string; p_payload: Json };
+        Returns: string;
+      };
+      rpc_control_relay_result: {
+        Args: { p_id: string };
+        Returns: Json;
+      };
+      rpc_control_relay_claim: {
+        Args: { p_environment: string; p_instance_id: string };
+        Returns: Json;
+      };
+      rpc_control_relay_finish: {
+        Args: { p_id: string; p_response: Json };
+        Returns: boolean;
+      };
       rpc_configure_owner_email: {
         Args: { p_owner_email: string; p_environment: string };
         Returns: boolean;

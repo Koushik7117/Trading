@@ -8,9 +8,11 @@ export { createLogger } from "./logger.js";
 export { readMoverData } from "./market-mover.js";
 export {
   createBrowserRpcApi,
+  createControlRelayWorkerApi,
   createWorkerRpcApi,
   SupabaseRpcError,
   type BotRpcApi,
+  type ControlRelayWorkerApi,
   type StopRpcApi,
 } from "./rpc.js";
 export type {

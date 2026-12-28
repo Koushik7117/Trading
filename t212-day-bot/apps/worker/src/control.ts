@@ -2,12 +2,17 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import { createLogger } from "@t212/core";
+import {
+  createControlRelayWorkerApi,
+  createLogger,
+  getTradingEnvironment,
+} from "@t212/core";
 import { configRevision, readConfigSnapshot } from "./config-store.js";
 import {
   createControlServer,
   createOwnerAuthorizer,
 } from "./control-server.js";
+import { startControlRelay } from "./control-relay.js";
 import { WorkerSupervisor } from "./supervisor.js";
 import { isWorkerLockHeld } from "./worker-lock.js";
 
@@ -57,13 +62,31 @@ const supervisor = new WorkerSupervisor({
 });
 
 const port = Number(values.CONTROL_PORT || 8787);
-const server = createControlServer({
+const controlOptions = {
   supervisor,
   configPath,
   environment: () => environmentValues().T212_ENV || "demo",
   authorize: createOwnerAuthorizer(supabaseUrl, anonKey, ownerEmail),
-  onError: (message) => logger.error({ error: message }, "Control error"),
-});
+  onError: (message: string) =>
+    logger.error({ error: message }, "Control error"),
+};
+const server = createControlServer(controlOptions);
+let stopRelay: (() => Promise<void>) | undefined;
+if (values.CONTROL_RELAY_ENABLED === "true") {
+  if (!values.SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error("The control relay needs SUPABASE_SERVICE_ROLE_KEY.");
+  }
+  const relay = createControlRelayWorkerApi(
+    supabaseUrl,
+    values.SUPABASE_SERVICE_ROLE_KEY,
+  );
+  stopRelay = startControlRelay(
+    relay,
+    () => getTradingEnvironment(environmentValues()),
+    controlOptions,
+  );
+  logger.info("Supabase control relay enabled");
+}
 server.listen(port, "127.0.0.1", () => {
   logger.info({ port }, "Bot control service listening on 127.0.0.1");
 });
@@ -75,9 +98,12 @@ const close = (): void => {
   }
   closing = true;
   server.close();
-  void supervisor
-    .stop()
-    .catch(() => undefined)
+  void Promise.resolve()
+    .then(() => stopRelay?.())
+    .then(() => supervisor.stop())
+    .catch((error: unknown) =>
+      logger.error({ error }, "Failed to stop the control service cleanly"),
+    )
     .finally(() => process.exit(0));
 };
 process.on("SIGINT", close);

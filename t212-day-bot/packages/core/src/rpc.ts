@@ -278,11 +278,25 @@ export interface StopRpcApi {
 
 export interface BrowserRpcApi extends BotRpcApi {
   auth: SupabaseClient<Database>["auth"];
+  submitControlRequest(
+    environment: TradingEnvironment,
+    operation: string,
+    payload: Json,
+  ): Promise<string>;
+  getControlResult(id: string): Promise<Json>;
   getDailyPnlHistory(
     environment: TradingEnvironment,
     startDate: string,
     endDate: string,
   ): Promise<Pick<DayStateRow, "trade_date" | "daily_pnl_gbp">[]>;
+}
+
+export interface ControlRelayWorkerApi {
+  claimControlRequest(
+    environment: TradingEnvironment,
+    instanceId: string,
+  ): Promise<Json>;
+  finishControlRequest(id: string, response: Json): Promise<boolean>;
 }
 
 function createRpcMethods(client: SupabaseClient<Database>): BotRpcApi {
@@ -540,6 +554,36 @@ export function createWorkerRpcApi(
   return { ...createRpcMethods(client), ...createStopRpcMethods(client) };
 }
 
+export function createControlRelayWorkerApi(
+  supabaseUrl: string,
+  serviceRoleKey: string,
+): ControlRelayWorkerApi {
+  const client = createClient<Database>(supabaseUrl, serviceRoleKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+    global: { fetch: workerRpcFetch(supabaseUrl) },
+  });
+  return {
+    claimControlRequest: (environment, instanceId) =>
+      unwrapRpc(
+        client.rpc("rpc_control_relay_claim", {
+          p_environment: environment,
+          p_instance_id: instanceId,
+        }),
+      ),
+    finishControlRequest: (id, response) =>
+      unwrapRpc(
+        client.rpc("rpc_control_relay_finish", {
+          p_id: id,
+          p_response: response,
+        }),
+      ),
+  };
+}
+
 export function createBrowserRpcApi(
   supabaseUrl: string,
   anonKey: string,
@@ -548,6 +592,16 @@ export function createBrowserRpcApi(
   return {
     ...createRpcMethods(client),
     auth: client.auth,
+    submitControlRequest: (environment, operation, payload) =>
+      unwrapRpc(
+        client.rpc("rpc_control_relay_submit", {
+          p_environment: environment,
+          p_operation: operation,
+          p_payload: payload,
+        }),
+      ),
+    getControlResult: (id) =>
+      unwrapRpc(client.rpc("rpc_control_relay_result", { p_id: id })),
     getDailyPnlHistory: (environment, startDate, endDate) =>
       unwrapRpc(
         client.rpc("rpc_get_daily_pnl_history", {
