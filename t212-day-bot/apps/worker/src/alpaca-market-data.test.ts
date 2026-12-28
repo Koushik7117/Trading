@@ -32,6 +32,18 @@ function requestWith(
   });
 }
 
+async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof Error) {
+      return error.message;
+    }
+    throw error;
+  }
+  throw new Error("Expected promise to reject.");
+}
+
 describe("Alpaca market data", () => {
   it("requests IEX quotes and trades using paper credentials in headers", async () => {
     const request = requestWith();
@@ -95,6 +107,45 @@ describe("Alpaca market data", () => {
     });
   });
 
+  it("includes quote details when quote data is stale", async () => {
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      requestWith({ ...quote, t: "2026-12-28T14:58:59Z" }),
+      () => now,
+    );
+    const message = await rejectionMessage(source.latestQuote("AMD"));
+
+    expect(message).toContain('"bidPrice":104.2');
+    expect(message).toContain('"bidSize":100');
+    expect(message).toContain('"bidExchange":"V"');
+    expect(message).toContain('"askPrice":104.3');
+    expect(message).toContain('"askSize":100');
+    expect(message).toContain('"askExchange":"V"');
+    expect(message).toContain('"conditions":["R"]');
+    expect(message).toContain('"time":"2026-12-28T14:58:59Z"');
+    expect(message).toContain('"ageMs":61000');
+    expect(message).toContain('"checkedAtUtc":"2026-12-28T15:00:00.000Z"');
+  });
+
+  it("includes trade details when trade data is stale", async () => {
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      requestWith(quote, { ...trade, t: "2026-12-28T14:58:59Z" }),
+      () => now,
+    );
+    const message = await rejectionMessage(source.latestTrade("AMD"));
+
+    expect(message).toContain('"price":104.25');
+    expect(message).toContain('"size":10');
+    expect(message).toContain('"exchange":"V"');
+    expect(message).toContain('"conditions":["@"]');
+    expect(message).toContain('"time":"2026-12-28T14:58:59Z"');
+    expect(message).toContain('"ageMs":61000');
+    expect(message).toContain('"checkedAtUtc":"2026-12-28T15:00:00.000Z"');
+  });
+
   it("can request a quote without requiring a fresh trade", async () => {
     const request = requestWith(quote, {
       ...trade,
@@ -118,7 +169,14 @@ describe("Alpaca market data", () => {
       requestWith(),
       () => times.shift() ?? now + 30_000,
     );
-    await expect(source.latest("AMD")).rejects.toThrow("stale");
+    const message = await rejectionMessage(source.latest("AMD"));
+
+    expect(message).toContain('"quoteFresh":false');
+    expect(message).toContain('"tradeFresh":false');
+    expect(message).toContain('"bidPrice":104.2');
+    expect(message).toContain('"price":104.25');
+    expect(message).toContain('"time":"2026-12-28T14:59:55.123456789Z"');
+    expect(message).toContain('"time":"2026-12-28T14:59:56Z"');
   });
 
   it("reports HTTP errors without returning response bodies or credentials", async () => {

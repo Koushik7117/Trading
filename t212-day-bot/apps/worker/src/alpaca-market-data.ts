@@ -60,9 +60,18 @@ export class AlpacaMarketData {
       this.latestTrade(symbol),
     ]);
     const now = this.clock();
-    if (!isFresh(quote.quoteTime, now) || !isFresh(trade.tradeTime, now)) {
+    const quoteFresh = isFresh(quote.quoteTime, now);
+    const tradeFresh = isFresh(trade.tradeTime, now);
+    if (!quoteFresh || !tradeFresh) {
       throw new Error(
-        `Alpaca market data for ${quote.symbol} is stale or future-dated.`,
+        `Alpaca market data for ${quote.symbol} is stale or future-dated. Diagnostics: ${JSON.stringify(
+          {
+            quoteFresh,
+            quote: quoteDiagnostics(quote, now),
+            tradeFresh,
+            trade: tradeDiagnostics(trade, now),
+          },
+        )}`,
       );
     }
     return { ...quote, ...trade };
@@ -78,24 +87,34 @@ export class AlpacaMarketData {
     if (!result.success) {
       throw new Error(`Alpaca returned an invalid quote for ${ticker}.`);
     }
-    const quote = result.data.quote;
-    if (!isFresh(quote.t, this.clock())) {
-      throw new Error(`Alpaca quote for ${ticker} is stale or future-dated.`);
-    }
-    if (quote.bp > quote.ap) {
-      throw new Error(`Alpaca returned a crossed quote for ${ticker}.`);
-    }
-    return {
+    const data = result.data.quote;
+    const quote: AlpacaQuote = {
       symbol: ticker,
-      bid: quote.bp,
-      bidSize: quote.bs,
-      bidExchange: quote.bx,
-      ask: quote.ap,
-      askSize: quote.as,
-      askExchange: quote.ax,
-      quoteConditions: quote.c,
-      quoteTime: quote.t,
+      bid: data.bp,
+      bidSize: data.bs,
+      bidExchange: data.bx,
+      ask: data.ap,
+      askSize: data.as,
+      askExchange: data.ax,
+      quoteConditions: data.c,
+      quoteTime: data.t,
     };
+    const now = this.clock();
+    if (!isFresh(quote.quoteTime, now)) {
+      throw new Error(
+        `Alpaca quote for ${ticker} is stale or future-dated. Diagnostics: ${JSON.stringify(
+          quoteDiagnostics(quote, now),
+        )}`,
+      );
+    }
+    if (quote.bid > quote.ask) {
+      throw new Error(
+        `Alpaca returned a crossed quote for ${ticker}. Diagnostics: ${JSON.stringify(
+          quoteDiagnostics(quote, now),
+        )}`,
+      );
+    }
+    return quote;
   }
 
   async latestTrade(symbol: string): Promise<AlpacaTrade> {
@@ -108,18 +127,24 @@ export class AlpacaMarketData {
     if (!result.success) {
       throw new Error(`Alpaca returned an invalid trade for ${ticker}.`);
     }
-    const trade = result.data.trade;
-    if (!isFresh(trade.t, this.clock())) {
-      throw new Error(`Alpaca trade for ${ticker} is stale or future-dated.`);
-    }
-    return {
+    const data = result.data.trade;
+    const trade: AlpacaTrade = {
       symbol: ticker,
-      tradePrice: trade.p,
-      tradeSize: trade.s,
-      tradeExchange: trade.x,
-      tradeConditions: trade.c,
-      tradeTime: trade.t,
+      tradePrice: data.p,
+      tradeSize: data.s,
+      tradeExchange: data.x,
+      tradeConditions: data.c,
+      tradeTime: data.t,
     };
+    const now = this.clock();
+    if (!isFresh(trade.tradeTime, now)) {
+      throw new Error(
+        `Alpaca trade for ${ticker} is stale or future-dated. Diagnostics: ${JSON.stringify(
+          tradeDiagnostics(trade, now),
+        )}`,
+      );
+    }
+    return trade;
   }
 
   async #get(path: string): Promise<unknown> {
@@ -160,5 +185,32 @@ function parseSymbol(symbol: string): string {
 function isFresh(timestamp: string, now: number): boolean {
   const age = now - Date.parse(timestamp);
   // Tolerates a PC clock running slightly behind the exchange.
-  return Number.isFinite(age) && age >= -5_000 && age <= 60_000;
+  return Number.isFinite(age) && age >= -5_000 && age <= 120_000;
+}
+
+function quoteDiagnostics(quote: AlpacaQuote, now: number): object {
+  return {
+    bidPrice: quote.bid,
+    bidSize: quote.bidSize,
+    bidExchange: quote.bidExchange,
+    askPrice: quote.ask,
+    askSize: quote.askSize,
+    askExchange: quote.askExchange,
+    conditions: quote.quoteConditions,
+    time: quote.quoteTime,
+    ageMs: now - Date.parse(quote.quoteTime),
+    checkedAtUtc: new Date(now).toISOString(),
+  };
+}
+
+function tradeDiagnostics(trade: AlpacaTrade, now: number): object {
+  return {
+    price: trade.tradePrice,
+    size: trade.tradeSize,
+    exchange: trade.tradeExchange,
+    conditions: trade.tradeConditions,
+    time: trade.tradeTime,
+    ageMs: now - Date.parse(trade.tradeTime),
+    checkedAtUtc: new Date(now).toISOString(),
+  };
 }

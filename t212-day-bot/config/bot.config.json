@@ -1,6 +1,6 @@
 {
   "scan": {
-    "intervalMinutes": 15,
+    "intervalMinutes": 10,
     "tradingWindow": {
       "start": "09:30",
       "end": "16:00",
@@ -21,7 +21,7 @@
     "enabled": false
   },
   "dynamicStop": {
-    "enabled": true,
+    "enabled": false,
     "stepPercent": 2
   },
   "card": {
