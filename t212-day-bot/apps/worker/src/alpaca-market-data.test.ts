@@ -62,8 +62,8 @@ describe("Alpaca market data", () => {
   });
 
   it.each([
-    ["stale quote", { ...quote, t: "2026-12-28T14:59:39Z" }, trade],
-    ["stale trade", quote, { ...trade, t: "2026-12-28T14:59:39Z" }],
+    ["stale quote", { ...quote, t: "2026-12-28T14:58:59Z" }, trade],
+    ["stale trade", quote, { ...trade, t: "2026-12-28T14:58:59Z" }],
     ["future quote", { ...quote, t: "2026-12-28T15:00:06Z" }, trade],
     ["zero bid", { ...quote, bp: 0 }, trade],
     ["crossed quote", { ...quote, bp: 105 }, trade],
@@ -84,10 +84,10 @@ describe("Alpaca market data", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("accepts data exactly 20 seconds old", async () => {
+  it("accepts data exactly 60 seconds old", async () => {
     const request = requestWith(
-      { ...quote, t: "2026-12-28T14:59:40Z" },
-      { ...trade, t: "2026-12-28T14:59:40Z" },
+      { ...quote, t: "2026-12-28T14:59:00Z" },
+      { ...trade, t: "2026-12-28T14:59:00Z" },
     );
     const source = new AlpacaMarketData("key", "secret", request, () => now);
     await expect(source.latest("AMD")).resolves.toMatchObject({
@@ -98,7 +98,7 @@ describe("Alpaca market data", () => {
   it("can request a quote without requiring a fresh trade", async () => {
     const request = requestWith(quote, {
       ...trade,
-      t: "2026-12-28T14:59:00Z",
+      t: "2026-12-28T14:58:59Z",
     });
     const source = new AlpacaMarketData("key", "secret", request, () => now);
     await expect(source.latestQuote("AMD")).resolves.toMatchObject({
@@ -111,7 +111,7 @@ describe("Alpaca market data", () => {
   });
 
   it("checks freshness again when combining quote and trade", async () => {
-    const times = [now, now, now + 30_000];
+    const times = [now, now, now + 70_000];
     const source = new AlpacaMarketData(
       "key",
       "secret",

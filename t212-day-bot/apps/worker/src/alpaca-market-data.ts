@@ -160,5 +160,5 @@ function parseSymbol(symbol: string): string {
 function isFresh(timestamp: string, now: number): boolean {
   const age = now - Date.parse(timestamp);
   // Tolerates a PC clock running slightly behind the exchange.
-  return Number.isFinite(age) && age >= -5_000 && age <= 20_000;
+  return Number.isFinite(age) && age >= -5_000 && age <= 60_000;
 }
