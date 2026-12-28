@@ -713,6 +713,7 @@ export class StopReplacementService {
         referencePrice: position.currentPrice,
         setupName: `emergency-exit-${row.id.slice(0, 8)}`,
         reason,
+        position,
       });
     }
     await this.rpc.completeStopFollowup(row.id);

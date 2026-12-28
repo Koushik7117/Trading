@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createLogger } from "@t212/core";
+import { createLogger, type PnlRpcApi } from "@t212/core";
 import { getSupportedUsTickerSnapshot } from "@t212/t212";
 import { createStopReplacementService } from "./stop-replacement-setup.js";
 import {
@@ -18,7 +18,8 @@ import { PremarketMovers } from "./premarket-movers.js";
 import { PackBridge } from "./pack-bridge.js";
 import { purgeExpiredRecords } from "./purge.js";
 import { RiskMonitor } from "./risk-monitor.js";
-import { CycleScheduler } from "./scheduler.js";
+import { CycleScheduler, formatNewYorkTime } from "./scheduler.js";
+import { SellPnlReconciler } from "./sell-pnl.js";
 import { validateStartup } from "./startup.js";
 import { acquireWorkerLock } from "./worker-lock.js";
 
@@ -107,6 +108,10 @@ if (offline) {
       "Live execution requires the Supabase RPC and Trading 212 clients.",
     );
   }
+  if (!("setOrderRealisedPnl" in rpc)) {
+    throw new Error("The worker RPC client lacks sell P&L methods.");
+  }
+  const pnlRpc = rpc as typeof rpc & PnlRpcApi;
   const instruments = await broker.getInstruments();
   await rpc.syncSupportedTickers(
     startup.environment,
@@ -139,6 +144,18 @@ if (offline) {
     startup.config,
     startup.environment,
     loadApprovalCardConfiguration(),
+    undefined,
+    {
+      gbpUsd: async () => {
+        const fx = await pack.quote(
+          ["GBPUSD=X"],
+          formatNewYorkTime(new Date()),
+          process.cwd(),
+        );
+        return fx.quotes["GBPUSD=X"]?.price;
+      },
+      save: (cardId, estimate) => pnlRpc.setCardEstimatedPnl(cardId, estimate),
+    },
   );
   const stops = await createStopReplacementService(
     rpc,
@@ -190,6 +207,15 @@ if (offline) {
       ),
     );
   }
+
+  const sellPnl = new SellPnlReconciler(pnlRpc, broker, startup.environment);
+  run(() => sellPnl.tick(), "Realised P&L reconciliation failed");
+  timers.push(
+    setInterval(
+      () => run(() => sellPnl.tick(), "Realised P&L reconciliation failed"),
+      60_000,
+    ),
+  );
 
   const purge = async (): Promise<void> => {
     const purged = await purgeExpiredRecords(

@@ -13,6 +13,7 @@ export {
   SupabaseRpcError,
   type BotRpcApi,
   type ControlRelayWorkerApi,
+  type PnlRpcApi,
   type StopRpcApi,
 } from "./rpc.js";
 export type {

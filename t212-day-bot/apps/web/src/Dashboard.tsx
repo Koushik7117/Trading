@@ -551,6 +551,18 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
                         <dt>Reference</dt>
                         <dd>{formatUsd(card.reference_price)}</dd>
                       </div>
+                      {card.side === "sell" ? (
+                        <div>
+                          <dt>Est. unrealised P&L</dt>
+                          <dd>
+                            {card.estimated_pnl_gbp == null ? (
+                              "Unavailable"
+                            ) : (
+                              <PnlValue value={card.estimated_pnl_gbp} />
+                            )}
+                          </dd>
+                        </div>
+                      ) : null}
                       <div>
                         <dt>Maximum loss</dt>
                         <dd>£{card.max_loss_gbp.toFixed(2)}</dd>
@@ -765,6 +777,7 @@ export function TodayPage({
                   <th>Quantity</th>
                   <th>Status</th>
                   <th>Fill price</th>
+                  <th>Realised P&L (£)</th>
                   <th>Recorded</th>
                 </tr>
               </thead>
@@ -789,7 +802,7 @@ export function TodayPage({
                     <Fragment key={order.id}>
                       {dayKey !== previousDayKey && (
                         <tr className="day-separator">
-                          <th colSpan={7} scope="rowgroup">
+                          <th colSpan={8} scope="rowgroup">
                             {dayLabel}
                           </th>
                         </tr>
@@ -812,6 +825,14 @@ export function TodayPage({
                           {order.fill_price === null
                             ? "—"
                             : formatUsd(order.fill_price)}
+                        </td>
+                        <td>
+                          {order.status === "filled" &&
+                          order.realised_pnl_gbp != null ? (
+                            <PnlValue value={order.realised_pnl_gbp} />
+                          ) : (
+                            "—"
+                          )}
                         </td>
                         <td>
                           {formatLondonTime(Date.parse(order.created_at))}
@@ -1315,6 +1336,17 @@ function formatPlanPrice(value: number | null | undefined): string {
         minimumFractionDigits: 2,
         maximumFractionDigits: 8,
       }).format(value);
+}
+
+function PnlValue({ value }: { value: number }) {
+  return (
+    <span
+      className={value > 0 ? "positive" : value < 0 ? "negative" : undefined}
+    >
+      {value > 0 ? "+" : ""}
+      {formatGbp(value)}
+    </span>
+  );
 }
 
 function formatGbp(value: number): string {

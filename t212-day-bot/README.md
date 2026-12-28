@@ -205,6 +205,21 @@ For estimated target profit in the positions table, run
 Supabase SQL Editor, then rebuild and restart the worker. Until the migration
 and a new position snapshot are available, the GBP estimate is unavailable.
 
+For profit and loss on sells, run
+`supabase/migrations/20261229000000_sell_pnl.sql` once in the Supabase SQL
+Editor, then rebuild and restart the worker. It adds two display-only values:
+
+- **Realised P&L (£)** in Recent orders is the figure Trading 212 reports for a
+  filled exit or stop sell, summed over its fills. The running worker fills it
+  in shortly after the sale and backfills older orders found in the latest 500
+  broker history items. It stays `—` when Trading 212 does not provide a
+  complete GBP value.
+- **Estimated unrealised P&L at reference** appears on sell approval cards
+  (email, approval page and dashboard). It is calculated once, when the card is
+  proposed, from the reference price, GBP/USD rate and the position's average
+  GBP cost. The fill, FX rate and charges can differ. Cards created before the
+  migration, or with missing inputs, show `Unavailable`.
+
 Set `OWNER_EMAIL` to the exact email used by your Supabase Auth account and
 `VITE_OWNER_EMAIL` in the web environment. Configure the database allow-list
 once with `npm run configure-owner`; this uses the worker-only service-role RPC

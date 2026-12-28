@@ -414,6 +414,7 @@ export class RiskMonitor {
         referencePrice: price,
         setupName: "risk-flatten",
         reason: "The daily hard loss limit requires an approved flatten.",
+        position,
       });
     }
   }
@@ -468,6 +469,7 @@ export class RiskMonitor {
         reason: targetHit
           ? `The approved target price of ${card.target_price} was reached.`
           : `The configured flat-by-close time (${this.config.order.flatByNy} New York time) was reached.`,
+        position,
       });
     }
   }

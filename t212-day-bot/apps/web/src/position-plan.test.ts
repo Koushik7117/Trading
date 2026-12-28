@@ -267,8 +267,8 @@ describe("position plan", () => {
     const orderHeaderIndex = markup.indexOf("<th>Order</th>");
     expect(cardHeaderIndex).toBeLessThan(orderHeaderIndex);
     expect(markup).toContain('<span class="order-status-filled">filled</span>');
-    expect(markup).toContain('<th colSpan="7" scope="rowgroup">Today</th>');
-    expect(markup).toContain('<th colSpan="7" scope="rowgroup">Yesterday</th>');
+    expect(markup).toContain('<th colSpan="8" scope="rowgroup">Today</th>');
+    expect(markup).toContain('<th colSpan="8" scope="rowgroup">Yesterday</th>');
     expect(markup.indexOf(">Today</th>")).toBeLessThan(
       markup.indexOf(">Yesterday</th>"),
     );

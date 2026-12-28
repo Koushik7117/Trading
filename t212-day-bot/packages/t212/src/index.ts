@@ -280,6 +280,19 @@ export class Trading212Client {
     );
   }
 
+  /** Newest first; stops paging once `done` is satisfied or after `maxPages`. */
+  getRecentOrderHistory(
+    done: (items: readonly T212HistoricalOrder[]) => boolean,
+    maxPages = 10,
+  ): Promise<T212HistoricalOrder[]> {
+    let pages = 0;
+    return this.getPaginated(
+      "/equity/history/orders?limit=50",
+      historicalOrderSchema,
+      (items) => ++pages >= maxPages || done(items),
+    );
+  }
+
   getOrderById(id: number): Promise<T212Order> {
     if (!Number.isSafeInteger(id) || id < 1) {
       throw new RangeError("Order id must be a positive safe integer.");
@@ -381,7 +394,11 @@ export class Trading212Client {
     return this.#getTickerMap().fromT212Ticker(ticker);
   }
 
-  async getPaginated<T>(path: string, itemSchema: z.ZodType<T>): Promise<T[]> {
+  async getPaginated<T>(
+    path: string,
+    itemSchema: z.ZodType<T>,
+    stop?: (items: readonly T[]) => boolean,
+  ): Promise<T[]> {
     let pageUrl = this.#resolveUrl(path);
     const endpointPath = pageUrl.pathname;
     this.#validatePageLimit(pageUrl);
@@ -405,7 +422,7 @@ export class Trading212Client {
         .passthrough();
       const page = await this.#getJson(pageUrl.href, pageSchema);
       items.push(...page.items);
-      if (page.nextPagePath === null) {
+      if (page.nextPagePath === null || stop?.(items)) {
         return items;
       }
 

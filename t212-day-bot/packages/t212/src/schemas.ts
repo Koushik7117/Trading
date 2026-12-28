@@ -101,6 +101,14 @@ export const historicalOrderSchema = z
         id: z.number().int(),
         price: z.number().positive(),
         quantity: z.number(),
+        walletImpact: z
+          .object({
+            currency: z.string().nullable().optional(),
+            realisedProfitLoss: nullableNumber,
+          })
+          .passthrough()
+          .nullable()
+          .optional(),
       })
       .passthrough()
       .nullable()
@@ -126,7 +134,10 @@ export const historicalOrderSchema = z
 export const marketOrderRequestSchema = z
   .object({
     ticker: z.string().regex(/^[A-Z0-9.]+_US_EQ$/),
-    quantity: z.number().finite().refine((value) => value !== 0),
+    quantity: z
+      .number()
+      .finite()
+      .refine((value) => value !== 0),
     extendedHours: z.boolean().optional(),
   })
   .strict();
@@ -134,7 +145,10 @@ export const marketOrderRequestSchema = z
 export const limitOrderRequestSchema = z
   .object({
     ticker: z.string().regex(/^[A-Z0-9.]+_US_EQ$/),
-    quantity: z.number().finite().refine((value) => value !== 0),
+    quantity: z
+      .number()
+      .finite()
+      .refine((value) => value !== 0),
     limitPrice: z.number().positive(),
     timeValidity: z.enum(["DAY", "GOOD_TILL_CANCEL"]),
   })
@@ -143,7 +157,10 @@ export const limitOrderRequestSchema = z
 export const stopOrderRequestSchema = z
   .object({
     ticker: z.string().regex(/^[A-Z0-9.]+_US_EQ$/),
-    quantity: z.number().finite().refine((value) => value !== 0),
+    quantity: z
+      .number()
+      .finite()
+      .refine((value) => value !== 0),
     stopPrice: z.number().positive(),
     timeValidity: z.enum(["DAY", "GOOD_TILL_CANCEL"]),
   })

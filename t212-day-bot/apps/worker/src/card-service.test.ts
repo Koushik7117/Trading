@@ -336,6 +336,48 @@ describe("approval card service", () => {
     expect(auditEvents).toContain("trade_card.exit_notified");
   });
 
+  it("stores the sell estimate before notifying, and never blocks on it", async () => {
+    const calls: string[] = [];
+    const save = vi.fn(async () => {
+      calls.push("estimate");
+      return true;
+    });
+    const gbpUsd = vi.fn(async () => 1.25);
+    const service = new CandidateCardService(
+      makeRpc({
+        markTradeCardNotified: async () => {
+          calls.push("notified");
+          return [baseCard];
+        },
+      }),
+      { send: async () => undefined, sendAlert: async () => undefined },
+      config,
+      "demo",
+      approval,
+      undefined,
+      { gbpUsd, save },
+    );
+    const proposal = {
+      ticker: "TSLA",
+      quantity: 1,
+      referencePrice: 110,
+      setupName: "flat-by-close" as const,
+      reason: "Flat by close.",
+      position: {
+        instrument: { currency: "USD", ticker: "TSLA_US_EQ" },
+        quantity: 1,
+        walletImpact: { currency: "GBP", totalCost: 75 },
+      } as never,
+    };
+
+    await service.createExitCard(proposal);
+    expect(save).toHaveBeenCalledWith(baseCard.id, 13);
+    expect(calls).toEqual(["estimate", "notified"]);
+
+    gbpUsd.mockRejectedValueOnce(new Error("quote unavailable"));
+    await expect(service.createExitCard(proposal)).resolves.toBe(baseCard.id);
+  });
+
   it("creates mover cards only for fresh data while the regular market is open", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-19T13:15:00Z"));

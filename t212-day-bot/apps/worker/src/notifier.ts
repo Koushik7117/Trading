@@ -99,6 +99,14 @@ export class EmailNotifier implements Notifier {
       .join("\n");
     const details: [string, string][] = [
       ["Reference price", formatMoney(card.reference_price)],
+      ...(card.side === "sell"
+        ? ([
+            [
+              "Estimated unrealised P&L at reference",
+              formatEstimatedPnl(card.estimated_pnl_gbp),
+            ],
+          ] satisfies [string, string][])
+        : []),
       [
         "Entry",
         `${card.entry_type}${card.limit_price === null ? "" : ` at ${formatMoney(card.limit_price)}`}`,
@@ -407,6 +415,14 @@ function requiredEnvironmentValue(
 
 function formatMoney(value: number): string {
   return `$${value.toFixed(2)}`;
+}
+
+function formatEstimatedPnl(value: number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return "Unavailable";
+  }
+  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  return `${sign}£${Math.abs(value).toFixed(2)} (estimate; fill, FX and charges may differ)`;
 }
 
 function formatEmailDate(value: string): string {

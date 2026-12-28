@@ -39,6 +39,7 @@ export type TradeCardRow = {
   updated_at: string;
   card_kind?: "order" | "stop_replace";
   previous_stop_price?: number | null;
+  estimated_pnl_gbp?: number | null;
   stop_change?: Json | null;
 };
 
@@ -99,6 +100,8 @@ export type OrderRow = {
   created_at: string;
   updated_at: string;
   filled_at: string | null;
+  // Absent until the sell P&L migration is applied.
+  realised_pnl_gbp?: number | null;
 };
 
 export type DayStateRow = {
@@ -434,6 +437,14 @@ export type Database = {
           p_fill_price?: number | null;
         };
         Returns: string;
+      };
+      rpc_set_order_realised_pnl: {
+        Args: { p_order_id: string; p_realised_pnl_gbp: number };
+        Returns: boolean;
+      };
+      rpc_set_card_estimated_pnl: {
+        Args: { p_card_id: string; p_estimated_pnl_gbp: number };
+        Returns: boolean;
       };
       rpc_update_day_state: {
         Args: {

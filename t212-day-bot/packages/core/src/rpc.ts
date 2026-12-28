@@ -276,6 +276,17 @@ export interface StopRpcApi {
   completeStopFollowup(id: string): Promise<boolean>;
 }
 
+export interface PnlRpcApi {
+  setOrderRealisedPnl(
+    orderId: string,
+    realisedPnlGbp: number,
+  ): Promise<boolean>;
+  setCardEstimatedPnl(
+    cardId: string,
+    estimatedPnlGbp: number,
+  ): Promise<boolean>;
+}
+
 export interface BrowserRpcApi extends BotRpcApi {
   auth: SupabaseClient<Database>["auth"];
   submitControlRequest(
@@ -539,10 +550,29 @@ function createStopRpcMethods(client: SupabaseClient<Database>): StopRpcApi {
   };
 }
 
+function createPnlRpcMethods(client: SupabaseClient<Database>): PnlRpcApi {
+  return {
+    setOrderRealisedPnl: (orderId, realisedPnlGbp) =>
+      unwrapRpc(
+        client.rpc("rpc_set_order_realised_pnl", {
+          p_order_id: orderId,
+          p_realised_pnl_gbp: realisedPnlGbp,
+        }),
+      ),
+    setCardEstimatedPnl: (cardId, estimatedPnlGbp) =>
+      unwrapRpc(
+        client.rpc("rpc_set_card_estimated_pnl", {
+          p_card_id: cardId,
+          p_estimated_pnl_gbp: estimatedPnlGbp,
+        }),
+      ),
+  };
+}
+
 export function createWorkerRpcApi(
   supabaseUrl: string,
   serviceRoleKey: string,
-): BotRpcApi & StopRpcApi {
+): BotRpcApi & StopRpcApi & PnlRpcApi {
   const client = createClient<Database>(supabaseUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
@@ -551,7 +581,11 @@ export function createWorkerRpcApi(
     },
     global: { fetch: workerRpcFetch(supabaseUrl) },
   });
-  return { ...createRpcMethods(client), ...createStopRpcMethods(client) };
+  return {
+    ...createRpcMethods(client),
+    ...createStopRpcMethods(client),
+    ...createPnlRpcMethods(client),
+  };
 }
 
 export function createControlRelayWorkerApi(

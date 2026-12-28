@@ -12,6 +12,8 @@ import { NotificationDeliveryError, type Notifier } from "./notifier.js";
 import { PackBridge } from "./pack-bridge.js";
 import { formatNewYorkTime } from "./scheduler.js";
 import { isFreshTimestamp } from "./market-movers.js";
+import { estimateSellPnlGbp } from "./sell-pnl.js";
+import type { T212Position } from "@t212/t212";
 
 const logger = createLogger();
 
@@ -31,6 +33,13 @@ export interface ExitCardProposal {
     | "risk-flatten"
     | `emergency-exit-${string}`;
   reason: string;
+  /** Broker position used for the display-only GBP P&L estimate. */
+  position?: T212Position;
+}
+
+export interface SellEstimateSource {
+  gbpUsd(): Promise<number | undefined>;
+  save(cardId: string, estimatedPnlGbp: number): Promise<boolean>;
 }
 
 interface StopChangeFields {
@@ -61,6 +70,7 @@ export class CandidateCardService {
     readonly environment: TradingEnvironment,
     readonly approval: ApprovalCardConfiguration,
     readonly marketClock: Pick<PackBridge, "marketClock"> = new PackBridge(),
+    readonly sellEstimate?: SellEstimateSource,
   ) {
     validateApprovalConfiguration(approval);
   }
@@ -199,10 +209,11 @@ export class CandidateCardService {
         ticker: fields.ticker,
         quantity: fields.quantity,
         setup: proposal.setupName,
-        reason: proposal.reason,
         fingerprint,
       },
     );
+
+    await this.#saveSellEstimate(cardId, proposal);
 
     const rawToken = signApprovalToken(
       cardId,
@@ -246,6 +257,35 @@ export class CandidateCardService {
       { to: this.approval.ownerEmail },
     );
     return cardId;
+  }
+
+  async #saveSellEstimate(
+    cardId: string,
+    { position, quantity, referencePrice, ticker }: ExitCardProposal,
+  ): Promise<void> {
+    if (this.sellEstimate === undefined || position === undefined) {
+      return;
+    }
+    try {
+      const gbpUsd = await this.sellEstimate.gbpUsd();
+      const estimate =
+        gbpUsd === undefined
+          ? undefined
+          : estimateSellPnlGbp(position, quantity, referencePrice, gbpUsd);
+      if (estimate !== undefined) {
+        await this.sellEstimate.save(cardId, estimate);
+      }
+    } catch (error) {
+      // Display only: an exit card must never wait on this.
+      logger.warn(
+        {
+          cardId,
+          ticker,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "Sell P&L estimate unavailable",
+      );
+    }
   }
 
   async #auditSkipped(skip: CandidateSkip, date: string): Promise<void> {

@@ -372,6 +372,21 @@ function TradeCard({
             <dt>Reference price</dt>
             <dd>{formatUsd(card.reference_price)}</dd>
           </div>
+          {card.side === "sell" ? (
+            <div>
+              <dt>Estimated unrealised P&L at reference</dt>
+              <dd>
+                {card.estimated_pnl_gbp == null ? (
+                  "Unavailable"
+                ) : (
+                  <span className={pnlClass(card.estimated_pnl_gbp)}>
+                    {formatSignedGbp(card.estimated_pnl_gbp)}
+                  </span>
+                )}
+                <small> Estimate; fill, FX and charges may differ.</small>
+              </dd>
+            </div>
+          ) : null}
           <div>
             <dt>Entry type</dt>
             <dd>
@@ -485,6 +500,15 @@ function classifyRpcError(cause: unknown): PageState {
 
 function formatUsd(value: number): string {
   return `$${value.toFixed(2)}`;
+}
+
+function formatSignedGbp(value: number): string {
+  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+  return `${sign}£${Math.abs(value).toFixed(2)}`;
+}
+
+function pnlClass(value: number): string | undefined {
+  return value > 0 ? "positive" : value < 0 ? "negative" : undefined;
 }
 
 function formatMaybeUsd(value: number | null): string {

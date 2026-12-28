@@ -1364,6 +1364,7 @@ export class ExecutionService {
       setupName: "risk-flatten",
       reason:
         "A protective order could not be confirmed; approval is required to flatten.",
+      position,
     });
   }
 
