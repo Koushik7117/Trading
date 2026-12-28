@@ -47,7 +47,9 @@ describe("Massive market movers", () => {
       "test-key",
       async () => new Response("", { status: 403 }),
     );
-    await expect(source.gainers()).rejects.toThrow("HTTP 403");
+    await expect(source.gainers()).rejects.toThrow(
+      "API key lacks top-mover entitlement",
+    );
     await expect(source.gainers()).rejects.not.toThrow("test-key");
   });
 });

@@ -57,6 +57,11 @@ export class MarketMovers {
       throw new Error("Massive market-movers request failed or timed out.");
     }
     if (!response.ok) {
+      if (response.status === 403) {
+        throw new Error(
+          "Massive market-movers access is forbidden. The API key lacks top-mover entitlement; upgrade the Massive plan or disable marketMovers.",
+        );
+      }
       throw new Error(
         `Massive market-movers request failed (HTTP ${response.status}).`,
       );
