@@ -205,6 +205,14 @@ For estimated target profit in the positions table, run
 Supabase SQL Editor, then rebuild and restart the worker. Until the migration
 and a new position snapshot are available, the GBP estimate is unavailable.
 
+For stock names on trade and watchlist cards, run
+`supabase/migrations/20261229170000_instrument_names.sql` once in the
+Supabase SQL Editor. Rebuild and restart the worker (or run
+`npm run t212:sync-instruments`) to sync names for the selected environment.
+Existing cards are backfilled with the broker's current name where available;
+this may differ from the historical name. Cards without a matching name show
+the ticker alone. Names are display-only and do not affect trade execution.
+
 For profit and loss on sells, run
 `supabase/migrations/20261229000000_sell_pnl.sql` once in the Supabase SQL
 Editor, then rebuild and restart the worker. It adds two display-only values:

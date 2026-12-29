@@ -17,6 +17,7 @@ export type WatchlistRow = {
 export type TradeCardRow = {
   id: string;
   ticker: string;
+  instrument_name?: string | null;
   side: string;
   quantity: number;
   reference_price: number;
@@ -161,6 +162,7 @@ export type SupportedTickerRow = {
   environment: string;
   ticker: string;
   instrument_ticker: string;
+  instrument_name?: string | null;
   updated_at: string;
 };
 
@@ -183,6 +185,7 @@ export type Database = {
         Insert: {
           id?: string;
           ticker: string;
+          instrument_name?: string | null;
           side: string;
           quantity: number;
           reference_price: number;
@@ -611,6 +614,10 @@ export type Database = {
       rpc_sync_supported_tickers: {
         Args: { p_environment: string; p_tickers: Json };
         Returns: boolean;
+      };
+      rpc_get_watchlist_instrument_names: {
+        Args: { p_environment: string };
+        Returns: { ticker: string; instrument_name: string | null }[];
       };
       rpc_create_stop_change_card: {
         Args: {

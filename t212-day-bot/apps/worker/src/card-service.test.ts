@@ -502,6 +502,32 @@ describe("approval card service", () => {
 });
 
 describe("email notifier", () => {
+  it("shows and escapes company names in order and stop-change emails", async () => {
+    const sent: Parameters<MailTransport["sendMail"]>[0][] = [];
+    const notifier = new EmailNotifier(
+      "worker@example.test",
+      "owner@example.test",
+      {
+        sendMail: async (message) => sent.push(message),
+      },
+    );
+    const namedCard = { ...baseCard, instrument_name: "Tesla & Co." };
+    await notifier.send(
+      namedCard,
+      "https://bot.example/approve",
+      "https://bot.example/reject",
+    );
+    await notifier.send(
+      { ...namedCard, card_kind: "stop_replace" },
+      "https://bot.example/approve",
+      "https://bot.example/reject",
+    );
+    for (const message of sent) {
+      expect(message.text).toContain("TSLA — Tesla & Co.");
+      expect(message.html).toContain("TSLA — Tesla &amp; Co.");
+    }
+  });
+
   it("clearly labels a market-mover approval email", async () => {
     const sent: Parameters<MailTransport["sendMail"]>[0][] = [];
     const notifier = new EmailNotifier(

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { TradeCardRow } from "@t212/core/browser";
+import { formatInstrumentLabel, type TradeCardRow } from "@t212/core/browser";
 import { readMoverData } from "@t212/core/browser";
 import Dashboard from "./Dashboard.js";
 import { browserApi } from "./supabase.js";
@@ -277,7 +277,7 @@ function ApprovalApp() {
   );
 }
 
-function TradeCard({
+export function TradeCard({
   action,
   card,
   onDecide,
@@ -315,7 +315,8 @@ function TradeCard({
           )}
           <h2>
             {stopChange ? "RAISE STOP" : card.side.toUpperCase()}{" "}
-            {card.quantity} {card.ticker}
+            {card.quantity}{" "}
+            {formatInstrumentLabel(card.ticker, card.instrument_name)}
           </h2>
         </div>
         <span className="status-pill">{card.environment.toUpperCase()}</span>

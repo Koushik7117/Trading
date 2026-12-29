@@ -5,8 +5,8 @@ const tickerPattern = /^[A-Z][A-Z0-9.]*$/;
 
 export function getSupportedUsTickerSnapshot(
   instruments: readonly T212Instrument[],
-): { symbol: string; ticker: string }[] {
-  return instruments.flatMap(({ ticker }) => {
+): { symbol: string; ticker: string; name: string | null }[] {
+  return instruments.flatMap(({ ticker, name, shortName }) => {
     const normalized = ticker.toUpperCase();
     if (!normalized.endsWith(usEquitySuffix)) {
       return [];
@@ -16,7 +16,12 @@ export function getSupportedUsTickerSnapshot(
     if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)) {
       return [];
     }
-    return [{ symbol, ticker: normalized }];
+    const displayName = [name, shortName]
+      .map((value) => value?.replace(/\p{Cc}/gu, " ").trim())
+      .find((value) => value);
+    return [
+      { symbol, ticker: normalized, name: displayName?.slice(0, 200) ?? null },
+    ];
   });
 }
 

@@ -6,6 +6,7 @@ export { goLiveChecklistSchema, validateGoLiveChecklist } from "./go-live.js";
 export type { GoLiveChecklist } from "./go-live.js";
 export { createLogger } from "./logger.js";
 export { readMoverData } from "./market-mover.js";
+export { formatInstrumentLabel } from "./instrument-label.js";
 export {
   createBrowserRpcApi,
   createControlRelayWorkerApi,

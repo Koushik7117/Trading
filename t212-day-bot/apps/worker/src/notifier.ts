@@ -1,7 +1,7 @@
 import nodemailer, { type SendMailOptions } from "nodemailer";
 import type { BotConfig, TradeCardRow, TradingEnvironment } from "@t212/core";
 import type { Json } from "@t212/core";
-import { readMoverData } from "@t212/core";
+import { formatInstrumentLabel, readMoverData } from "@t212/core";
 
 export interface Notifier {
   send(
@@ -91,9 +91,10 @@ export class EmailNotifier implements Notifier {
       return;
     }
     const environment = card.environment.toUpperCase();
+    const instrument = formatInstrumentLabel(card.ticker, card.instrument_name);
     const moverLabel =
       card.candidate_source === "market_mover" ? " [MARKET MOVER]" : "";
-    const subject = `[${environment}]${moverLabel} T212 trade approval: ${card.ticker} ${card.setup_name}`;
+    const subject = `[${environment}]${moverLabel} T212 trade approval: ${instrument} ${card.setup_name}`;
     const headlineText = extractHeadlines(card.headlines)
       .map((headline) => `- ${headline.title} (${headline.source})`)
       .join("\n");
@@ -137,7 +138,7 @@ export class EmailNotifier implements Notifier {
     const text = [
       `${environment} trade approval requested`,
       ...(moverLabel ? ["MARKET MOVER"] : []),
-      `${card.side.toUpperCase()} ${card.quantity} ${card.ticker}`,
+      `${card.side.toUpperCase()} ${card.quantity} ${instrument}`,
       "",
       "Trade details:",
       ...details.map(([label, value]) => `${label}\t${value}`),
@@ -164,7 +165,7 @@ export class EmailNotifier implements Notifier {
     const html = `<main style="font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#18232d">
       <h1 style="margin:0 0 16px;font-size:24px;color:#18232d">[${escapeHtml(environment)}] Trade approval requested</h1>
       ${moverLabel ? '<p style="display:inline-block;padding:6px 12px;border-radius:20px;background:#fff0b3;color:#573900;font-weight:700">MARKET MOVER</p>' : ""}
-      <p style="margin:0 0 24px;padding:18px 20px;border-radius:8px;background:#d9f99d;color:#173b08;font-size:30px;font-weight:700;line-height:1.2;text-align:center">${escapeHtml(card.side.toUpperCase())} ${escapeHtml(String(card.quantity))} ${escapeHtml(card.ticker)}</p>
+      <p style="margin:0 0 24px;padding:18px 20px;border-radius:8px;background:#d9f99d;color:#173b08;font-size:30px;font-weight:700;line-height:1.2;text-align:center">${escapeHtml(card.side.toUpperCase())} ${escapeHtml(String(card.quantity))} ${escapeHtml(instrument)}</p>
       <h2 style="margin:0 0 8px;font-size:18px">Trade details</h2>
       <table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 24px">${detailsHtml}</table>
       <h2>Top headlines</h2>${headlinesHtml}
@@ -199,7 +200,8 @@ export class EmailNotifier implements Notifier {
   ): Promise<void> {
     const environment = card.environment.toUpperCase();
     const change = `${formatMaybeMoney(card.previous_stop_price ?? null)} → ${formatMaybeMoney(card.stop_price)}`;
-    const headline = `RAISE STOP ${card.quantity} ${card.ticker} ${change}`;
+    const instrument = formatInstrumentLabel(card.ticker, card.instrument_name);
+    const headline = `RAISE STOP ${card.quantity} ${instrument} ${change}`;
     const market = stopChangeMarket(card.stop_change);
     const details: [string, string][] = [
       ["Current stop", formatMaybeMoney(card.previous_stop_price ?? null)],

@@ -185,7 +185,7 @@ export interface BotRpcApi {
   ): Promise<boolean>;
   syncSupportedTickers(
     environment: TradingEnvironment,
-    tickers: { symbol: string; ticker: string }[],
+    tickers: { symbol: string; ticker: string; name?: string | null }[],
   ): Promise<boolean>;
   beginExecutionIntent(
     args: Database["public"]["Functions"]["rpc_begin_execution_intent"]["Args"],
@@ -289,6 +289,9 @@ export interface PnlRpcApi {
 
 export interface BrowserRpcApi extends BotRpcApi {
   auth: SupabaseClient<Database>["auth"];
+  getWatchlistInstrumentNames(
+    environment: TradingEnvironment,
+  ): Promise<{ ticker: string; instrument_name: string | null }[]>;
   submitControlRequest(
     environment: TradingEnvironment,
     operation: string,
@@ -626,6 +629,12 @@ export function createBrowserRpcApi(
   return {
     ...createRpcMethods(client),
     auth: client.auth,
+    getWatchlistInstrumentNames: (environment) =>
+      unwrapRpc(
+        client.rpc("rpc_get_watchlist_instrument_names", {
+          p_environment: environment,
+        }),
+      ),
     submitControlRequest: (environment, operation, payload) =>
       unwrapRpc(
         client.rpc("rpc_control_relay_submit", {

@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  formatInstrumentLabel,
   type AuditLogRow,
   type DayStateRow,
   type OrderRow,
@@ -501,7 +502,13 @@ function EnvironmentBanner() {
   );
 }
 
-function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
+export function ApprovalsPage({
+  cards,
+  now,
+}: {
+  cards: TradeCardRow[];
+  now: number;
+}) {
   const activeCards = cards.filter((card) =>
     ["notified", "approved", "executing", "entry_filled", "protected"].includes(
       card.status,
@@ -547,7 +554,8 @@ function ApprovalsPage({ cards, now }: { cards: TradeCardRow[]; now: number }) {
                       {card.card_kind === "stop_replace"
                         ? "RAISE STOP"
                         : card.side.toUpperCase()}{" "}
-                      {card.quantity} {card.ticker}
+                      {card.quantity}{" "}
+                      {formatInstrumentLabel(card.ticker, card.instrument_name)}
                     </h3>
                   </div>
                   <span className="status-pill">
@@ -987,8 +995,40 @@ function WatchlistPage({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [instrumentNames, setInstrumentNames] = useState<
+    Record<string, string | null>
+  >({});
+  const [namesError, setNamesError] = useState<string | null>(null);
   const enabled = data.watchlist.filter((item) => item.enabled);
   const disabled = data.watchlist.filter((item) => !item.enabled);
+
+  useEffect(() => {
+    if (api === null) {
+      return;
+    }
+    let active = true;
+    void api.getWatchlistInstrumentNames(activeEnvironment).then(
+      (names) => {
+        if (active) {
+          setInstrumentNames(
+            Object.fromEntries(
+              names.map((item) => [item.ticker, item.instrument_name]),
+            ),
+          );
+          setNamesError(null);
+        }
+      },
+      (cause: unknown) => {
+        if (active) {
+          setInstrumentNames({});
+          setNamesError(errorMessage(cause));
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, activeEnvironment, data.watchlist]);
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -1070,6 +1110,11 @@ function WatchlistPage({
           {message}
         </p>
       ) : null}
+      {namesError ? (
+        <p className="watchlist-message error-text" role="status">
+          Stock names unavailable: {namesError}
+        </p>
+      ) : null}
       <section className="panel">
         <h3>Add a symbol</h3>
         <form
@@ -1132,6 +1177,7 @@ function WatchlistPage({
               <WatchlistCard
                 busy={busy}
                 item={item}
+                instrumentName={instrumentNames[item.ticker]}
                 key={item.ticker}
                 onToggle={toggle}
               />
@@ -1149,6 +1195,7 @@ function WatchlistPage({
                 <WatchlistCard
                   busy={busy}
                   item={item}
+                  instrumentName={instrumentNames[item.ticker]}
                   key={item.ticker}
                   onToggle={toggle}
                 />
@@ -1161,20 +1208,22 @@ function WatchlistPage({
   );
 }
 
-function WatchlistCard({
+export function WatchlistCard({
   item,
   busy,
+  instrumentName,
   onToggle,
 }: {
   item: WatchlistRow;
   busy: string | null;
+  instrumentName?: string | null | undefined;
   onToggle: (item: WatchlistRow) => Promise<void>;
 }) {
   const tooltipId = useId();
   return (
     <li className={item.enabled ? "watchlist-card" : "watchlist-card disabled"}>
       <span className="watchlist-symbol">
-        <strong>{item.ticker}</strong>
+        <strong>{formatInstrumentLabel(item.ticker, instrumentName)}</strong>
         <small>
           {busy === item.ticker
             ? "Saving…"

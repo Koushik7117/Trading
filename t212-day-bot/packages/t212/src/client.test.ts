@@ -47,14 +47,18 @@ describe("Trading212Client", () => {
   it("creates a normalized snapshot of supported US equity symbols", () => {
     expect(
       getSupportedUsTickerSnapshot([
-        { ticker: "avgo_us_eq" },
-        { ticker: "AAPL_US_EQ" },
+        { ticker: "avgo_us_eq", name: " Broadcom Inc. " },
+        { ticker: "AAPL_US_EQ", name: " ", shortName: "Apple" },
+        { ticker: "MSFT_US_EQ", name: " \n " },
+        { ticker: "NVDA_US_EQ", name: "Nvidia\nCorporation" },
         { ticker: "VUSA_GB_ETF" },
         { ticker: "INVALID-_US_EQ" },
       ]),
     ).toEqual([
-      { symbol: "AVGO", ticker: "AVGO_US_EQ" },
-      { symbol: "AAPL", ticker: "AAPL_US_EQ" },
+      { symbol: "AVGO", ticker: "AVGO_US_EQ", name: "Broadcom Inc." },
+      { symbol: "AAPL", ticker: "AAPL_US_EQ", name: "Apple" },
+      { symbol: "MSFT", ticker: "MSFT_US_EQ", name: null },
+      { symbol: "NVDA", ticker: "NVDA_US_EQ", name: "Nvidia Corporation" },
     ]);
   });
 
