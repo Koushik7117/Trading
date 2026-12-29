@@ -42,13 +42,47 @@ const ownerEmail = import.meta.env.VITE_OWNER_EMAIL ?? "";
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL ?? "";
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 const pageNames: { id: DashboardPage; label: string }[] = [
+  { id: "config", label: "Control Centre" },
   { id: "approvals", label: "Approvals" },
   { id: "today", label: "Today" },
+  { id: "audit", label: "Audit Log" },
   { id: "watchlist", label: "Watchlist" },
-  { id: "config", label: "Config" },
-  { id: "audit", label: "Audit log" },
   { id: "pnl", label: "P&L tracker" },
 ];
+
+export function DashboardNavigation({
+  page,
+  now,
+}: {
+  page: DashboardPage;
+  now: number;
+}) {
+  const newYorkTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/New_York",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+
+  return (
+    <nav aria-label="Dashboard pages" className="dashboard-nav">
+      {pageNames.map((item) => (
+        <a
+          aria-current={page === item.id ? "page" : undefined}
+          className={page === item.id ? "active" : ""}
+          href={`#${item.id}`}
+          key={item.id}
+        >
+          {item.label}
+        </a>
+      ))}
+      <time className="dashboard-clock" dateTime={new Date(now).toISOString()}>
+        New York (ET) {newYorkTime}
+      </time>
+    </nav>
+  );
+}
 
 export default function Dashboard() {
   const api = browserApi;
@@ -345,18 +379,7 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <nav aria-label="Dashboard pages" className="dashboard-nav">
-        {pageNames.map((item) => (
-          <a
-            aria-current={page === item.id ? "page" : undefined}
-            className={page === item.id ? "active" : ""}
-            href={`#${item.id}`}
-            key={item.id}
-          >
-            {item.label}
-          </a>
-        ))}
-      </nav>
+      <DashboardNavigation page={page} now={now} />
       {loadError && data ? (
         <Notice title="Dashboard data unavailable" message={loadError} />
       ) : null}

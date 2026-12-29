@@ -21,8 +21,8 @@
     "enabled": false
   },
   "dynamicStop": {
-    "enabled": false,
-    "stepPercent": 2
+    "enabled": true,
+    "stepPercent": 0.5
   },
   "card": {
     "expiryMinutes": 8,

@@ -59,7 +59,7 @@ current trading day. Candidates are checked through the vendored
 scanner, news, entry, exit, time-machine, budget, and risk tools; this phase
 produces candidate proposals. In the live worker, proposals become approval
 cards; orders are handled only by the Phase 5 executor after approval.
-The Config tab's recent worker log shows the ticker, setup, stage, and error
+The Control Centre tab's recent worker log shows the ticker, setup, stage, and error
 message when a candidate processing step fails.
 Scheduled maintenance continues during a scan. Scans never overlap, including
 while their results are being processed; if a scan is still running at the next
@@ -83,7 +83,7 @@ watchlist. To enable it:
    access. Set `MASSIVE_API_KEY` in the worker's local `.env`; do not put it in
    browser variables, source control, or logs. Massive's listed Starter and
    Developer snapshot plans are delayed; check current plan entitlements.
-3. Enable **Market movers** in Config and restart the worker. Alternatively,
+3. Enable **Market movers** in Control Centre and restart the worker. Alternatively,
    add `"marketMovers": { "enabled": true }` to the existing config and restart.
    The existing SMTP settings are required for the pre-market email report.
 
@@ -196,7 +196,7 @@ the Supabase SQL Editor. It adds the database flag `safety_checks_enabled` and
 defaults it to `false`. Set it back to `true` to restore kill-switch, halted-day,
 soft-loss, trade-limit, and preflight checks.
 
-For record purging and the Config page's safety-checks toggle, run
+For record purging and the Control Centre's safety-checks toggle, run
 `supabase/migrations/20261222090000_purge_and_owner_safety_read.sql` once in
 the Supabase SQL Editor.
 
@@ -360,7 +360,8 @@ available. This is not financial advice; most day traders lose money.
 
 ## Dashboard and go-live hardening (Phase 6)
 
-The web app provides Approvals, Today, Watchlist, Config, and Audit log pages.
+The web app provides Control Centre, Approvals, Today, Audit Log, Watchlist, and
+P&L tracker pages. The navigation clock displays New York time (ET).
 Sign in with the configured Supabase Auth owner account. It reads and changes
 application state only through owner-checked RPC functions. The environment
 banner is green for demo and red for live. Today shows the risk monitor's latest
@@ -379,9 +380,9 @@ without deleting it. Re-enable it from **Disabled symbols** or by adding it
 again. The watchlist is shared between environments, while supported-symbol
 validation uses the currently selected environment.
 
-### Config page and worker control
+### Control Centre and worker control
 
-Run these in two terminals, then sign in and open **Config**:
+Run these in two terminals, then sign in and open **Control Centre**:
 
 ```powershell
 npm run control
@@ -396,7 +397,7 @@ Vite dev and preview servers proxy `/api` to it. A static deployment can use
 the optional Supabase relay described below; without it, settings and worker
 control remain local only. Position snapshots and the supported ticker list refresh when the worker
 runs; the timestamp in Today indicates snapshot freshness.
-Hover over a Config control or focus its question-mark help button for details
+Hover over a Control Centre control or focus its question-mark help button for details
 and examples. Action buttons also have hover descriptions.
 
 - Settings apply when the worker restarts. In live mode a config change also
@@ -425,7 +426,7 @@ running; Vercel does not run the worker.
 4. Deploy the updated web app to Vercel. Its existing `VITE_SUPABASE_URL`,
    `VITE_SUPABASE_ANON_KEY`, `VITE_OWNER_EMAIL`, and `VITE_T212_ENV` values
    must point to the same Supabase project, owner, and trading environment as
-   the local service. Sign in as the owner and open Config.
+   the local service. Sign in as the owner and open Control Centre.
 
 Requests expire after 20 seconds if not claimed. A claimed request is never
 automatically replayed: if its result is uncertain, check the worker and

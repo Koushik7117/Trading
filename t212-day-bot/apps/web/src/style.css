@@ -278,6 +278,7 @@ button:disabled {
 .dashboard-nav {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
   margin: 1.5rem 0;
   padding-bottom: 0.75rem;
@@ -296,6 +297,15 @@ button:disabled {
 .dashboard-nav a.active {
   color: #101820;
   background: #c4d9e5;
+}
+
+.dashboard-clock {
+  margin-left: auto;
+  padding: 0.6rem 0.85rem;
+  color: #b7c2cc;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .page-content > h2 {
