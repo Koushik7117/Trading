@@ -51,7 +51,11 @@ export async function createStopReplacementService(
   let market: Pick<AlpacaMarketData, "latest" | "latestQuote">;
   let proposals = config;
   if (keyId && secret) {
-    market = new AlpacaMarketData(keyId, secret);
+    market = new AlpacaMarketData(
+      keyId,
+      secret,
+      config.dynamicStop.marketDataMaxAgeSeconds,
+    );
   } else {
     const unavailable = (): Promise<never> =>
       Promise.reject(new Error("Alpaca API keys are not configured."));

@@ -289,8 +289,14 @@ moves it to 4%, and so on. One setting applies to all orders.
 
 **Behaviour**
 
-- Every stop change needs its own approval card. Data must be under 20 seconds
-  old, and the bid at least 0.5% above the stop.
+- Every stop change needs its own approval card. Alpaca quote and trade data
+  must be no older than `dynamicStop.marketDataMaxAgeSeconds` (1–900 seconds;
+  default 120), and the bid must be at least 0.5% above the stop. This limit
+  applies when proposing a change, before cancelling the old stop, and when
+  checking the quote for replacement or restoration. Higher limits accept older,
+  potentially unsafe prices; lower limits can prevent proposals or leave the
+  position unprotected if no sufficiently fresh quote is available after
+  cancellation. Restart the worker after changing it.
 - After approval the worker cancels the old stop, waits for Trading 212 to
   confirm, then places the new one. If that is rejected it restores the old stop.
 - While this runs, approved sell cards for the ticker wait. Sell cards remain

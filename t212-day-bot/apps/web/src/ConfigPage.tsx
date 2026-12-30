@@ -49,6 +49,8 @@ const fieldHelp: Record<string, string> = {
     "Minimum planned reward-to-risk ratio. For example, 2 requires planned reward of at least twice the planned risk; it does not guarantee returns.",
   "dynamicStop.stepPercent":
     "With 2: at 4% above the fill price the stop moves to 2% above it, at 6% to 4%, and so on. Applies to all orders. Restart the worker after saving.",
+  "dynamicStop.marketDataMaxAgeSeconds":
+    "Maximum age of Alpaca IEX quotes and trades for stop changes, from 1 to 900 seconds. Older data can result in unsafe stop changes. Lower values can prevent proposals or stop restoration after cancellation, leaving a position unprotected. Restart the worker after saving.",
   "card.expiryMinutes":
     "How long a new approval card remains valid, from 1 to 1,440 minutes. For example, 5 gives five minutes to act.",
   "card.maxPriceDriftPct":
@@ -299,6 +301,10 @@ export default function ConfigPage({
                 <NumberField
                   label="Percentage-point step"
                   path="dynamicStop.stepPercent"
+                />
+                <NumberField
+                  label="Alpaca data max age (seconds)"
+                  path="dynamicStop.marketDataMaxAgeSeconds"
                 />
               </Section>
               <Section title="Risk limits">

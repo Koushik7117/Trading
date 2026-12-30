@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { loadBotConfig } from "@t212/core";
 import { AlpacaMarketData } from "./alpaca-market-data.js";
+import { createStopReplacementService } from "./stop-replacement-setup.js";
 
 const now = Date.parse("2026-12-28T15:00:00Z");
 const quote = {
@@ -47,7 +49,13 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
 describe("Alpaca market data", () => {
   it("requests IEX quotes and trades using paper credentials in headers", async () => {
     const request = requestWith();
-    const source = new AlpacaMarketData("key", "secret", request, () => now);
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      60,
+      request,
+      () => now,
+    );
     const snapshot = await source.latest("amd");
 
     expect(snapshot).toMatchObject({
@@ -83,6 +91,7 @@ describe("Alpaca market data", () => {
     const source = new AlpacaMarketData(
       "key",
       "secret",
+      60,
       requestWith(quoteValue, tradeValue),
       () => now,
     );
@@ -91,7 +100,13 @@ describe("Alpaca market data", () => {
 
   it("rejects invalid symbols and does not send credentials", async () => {
     const request = requestWith();
-    const source = new AlpacaMarketData("key", "secret", request, () => now);
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      60,
+      request,
+      () => now,
+    );
     await expect(source.latest("../AMD")).rejects.toThrow("Invalid Alpaca");
     expect(request).not.toHaveBeenCalled();
   });
@@ -101,7 +116,13 @@ describe("Alpaca market data", () => {
       { ...quote, t: "2026-12-28T14:59:00Z" },
       { ...trade, t: "2026-12-28T14:59:00Z" },
     );
-    const source = new AlpacaMarketData("key", "secret", request, () => now);
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      60,
+      request,
+      () => now,
+    );
     await expect(source.latest("AMD")).resolves.toMatchObject({
       symbol: "AMD",
     });
@@ -111,6 +132,7 @@ describe("Alpaca market data", () => {
     const source = new AlpacaMarketData(
       "key",
       "secret",
+      60,
       requestWith({ ...quote, t: "2026-12-28T14:58:59Z" }),
       () => now,
     );
@@ -132,6 +154,7 @@ describe("Alpaca market data", () => {
     const source = new AlpacaMarketData(
       "key",
       "secret",
+      60,
       requestWith(quote, { ...trade, t: "2026-12-28T14:58:59Z" }),
       () => now,
     );
@@ -151,7 +174,13 @@ describe("Alpaca market data", () => {
       ...trade,
       t: "2026-12-28T14:58:59Z",
     });
-    const source = new AlpacaMarketData("key", "secret", request, () => now);
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      60,
+      request,
+      () => now,
+    );
     await expect(source.latestQuote("AMD")).resolves.toMatchObject({
       bid: 104.2,
       quoteTime: quote.t,
@@ -166,6 +195,7 @@ describe("Alpaca market data", () => {
     const source = new AlpacaMarketData(
       "key",
       "secret",
+      60,
       requestWith(),
       () => times.shift() ?? now + 30_000,
     );
@@ -183,8 +213,102 @@ describe("Alpaca market data", () => {
     const request = vi.fn<typeof fetch>(
       async () => new Response("secret", { status: 403 }),
     );
-    const source = new AlpacaMarketData("key", "secret", request, () => now);
+    const source = new AlpacaMarketData(
+      "key",
+      "secret",
+      60,
+      request,
+      () => now,
+    );
     await expect(source.latest("AMD")).rejects.toThrow("HTTP 403");
     await expect(source.latest("AMD")).rejects.not.toThrow("secret");
+  });
+
+  it.each([20, 120, 150])(
+    "applies a %i-second freshness limit to both quotes and trades",
+    async (maxAge) => {
+      const timestamp = new Date(now - maxAge * 1_000).toISOString();
+      const staleTimestamp = new Date(now - maxAge * 1_000 - 1).toISOString();
+      const source = new AlpacaMarketData(
+        "key",
+        "secret",
+        maxAge,
+        requestWith({ ...quote, t: timestamp }, { ...trade, t: timestamp }),
+        () => now,
+      );
+      await expect(source.latest("AMD")).resolves.toMatchObject({
+        quoteTime: timestamp,
+        tradeTime: timestamp,
+      });
+
+      const staleQuote = new AlpacaMarketData(
+        "key",
+        "secret",
+        maxAge,
+        requestWith(
+          { ...quote, t: staleTimestamp },
+          { ...trade, t: timestamp },
+        ),
+        () => now,
+      );
+      await expect(staleQuote.latestQuote("AMD")).rejects.toThrow("stale");
+      await expect(staleQuote.latest("AMD")).rejects.toThrow("stale");
+
+      const staleTrade = new AlpacaMarketData(
+        "key",
+        "secret",
+        maxAge,
+        requestWith(
+          { ...quote, t: timestamp },
+          { ...trade, t: staleTimestamp },
+        ),
+        () => now,
+      );
+      await expect(staleTrade.latestTrade("AMD")).rejects.toThrow("stale");
+      await expect(staleTrade.latest("AMD")).rejects.toThrow("stale");
+    },
+  );
+
+  it("passes the configured freshness limit to the stop replacement service", async () => {
+    const timestamp = new Date(Date.now() - 30_000).toISOString();
+    vi.stubEnv("ALPACA_API_KEY_ID", "key");
+    vi.stubEnv("ALPACA_API_SECRET_KEY", "secret");
+    vi.stubGlobal(
+      "fetch",
+      requestWith({ ...quote, t: timestamp }, { ...trade, t: timestamp }),
+    );
+    try {
+      const config = loadBotConfig();
+      const rpc = { getStopReplacements: vi.fn(async () => []) };
+      for (const maxAge of [20, 150]) {
+        const service = await createStopReplacementService(
+          rpc as never,
+          {} as never,
+          {} as never,
+          {} as never,
+          {
+            ...config,
+            dynamicStop: {
+              ...config.dynamicStop,
+              marketDataMaxAgeSeconds: maxAge,
+            },
+          },
+          "demo",
+        );
+        if (service === undefined) {
+          throw new Error("Stop replacement service was not created.");
+        }
+        if (maxAge === 20) {
+          await expect(service.market.latest("AMD")).rejects.toThrow("stale");
+        } else {
+          await expect(service.market.latest("AMD")).resolves.toMatchObject({
+            symbol: "AMD",
+          });
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 });

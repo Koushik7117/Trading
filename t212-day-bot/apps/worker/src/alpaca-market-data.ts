@@ -46,6 +46,7 @@ export class AlpacaMarketData {
   constructor(
     private readonly apiKey: string,
     private readonly apiSecret: string,
+    private readonly maxAgeSeconds: number,
     private readonly request: typeof fetch = fetch,
     private readonly clock: () => number = Date.now,
   ) {
@@ -60,8 +61,8 @@ export class AlpacaMarketData {
       this.latestTrade(symbol),
     ]);
     const now = this.clock();
-    const quoteFresh = isFresh(quote.quoteTime, now);
-    const tradeFresh = isFresh(trade.tradeTime, now);
+    const quoteFresh = isFresh(quote.quoteTime, now, this.maxAgeSeconds);
+    const tradeFresh = isFresh(trade.tradeTime, now, this.maxAgeSeconds);
     if (!quoteFresh || !tradeFresh) {
       throw new Error(
         `Alpaca market data for ${quote.symbol} is stale or future-dated. Diagnostics: ${JSON.stringify(
@@ -100,7 +101,7 @@ export class AlpacaMarketData {
       quoteTime: data.t,
     };
     const now = this.clock();
-    if (!isFresh(quote.quoteTime, now)) {
+    if (!isFresh(quote.quoteTime, now, this.maxAgeSeconds)) {
       throw new Error(
         `Alpaca quote for ${ticker} is stale or future-dated. Diagnostics: ${JSON.stringify(
           quoteDiagnostics(quote, now),
@@ -137,7 +138,7 @@ export class AlpacaMarketData {
       tradeTime: data.t,
     };
     const now = this.clock();
-    if (!isFresh(trade.tradeTime, now)) {
+    if (!isFresh(trade.tradeTime, now, this.maxAgeSeconds)) {
       throw new Error(
         `Alpaca trade for ${ticker} is stale or future-dated. Diagnostics: ${JSON.stringify(
           tradeDiagnostics(trade, now),
@@ -182,10 +183,14 @@ function parseSymbol(symbol: string): string {
   return parsed.data;
 }
 
-function isFresh(timestamp: string, now: number): boolean {
+function isFresh(
+  timestamp: string,
+  now: number,
+  maxAgeSeconds: number,
+): boolean {
   const age = now - Date.parse(timestamp);
   // Tolerates a PC clock running slightly behind the exchange.
-  return Number.isFinite(age) && age >= -5_000 && age <= 120_000;
+  return Number.isFinite(age) && age >= -5_000 && age <= maxAgeSeconds * 1_000;
 }
 
 function quoteDiagnostics(quote: AlpacaQuote, now: number): object {

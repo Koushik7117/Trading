@@ -50,9 +50,14 @@ export const botConfigSchema = z
             (value) => Math.abs(value * 1e4 - Math.round(value * 1e4)) < 1e-8,
             "Use at most four decimal places.",
           ),
+        marketDataMaxAgeSeconds: z.number().int().min(1).max(900).default(120),
       })
       .strict()
-      .default(() => ({ enabled: false, stepPercent: 2 })),
+      .default(() => ({
+        enabled: false,
+        stepPercent: 2,
+        marketDataMaxAgeSeconds: 120,
+      })),
     card: z
       .object({
         expiryMinutes: z.number().int().min(1).max(1440),

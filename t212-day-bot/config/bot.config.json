@@ -22,7 +22,8 @@
   },
   "dynamicStop": {
     "enabled": true,
-    "stepPercent": 0.5
+    "stepPercent": 0.5,
+    "marketDataMaxAgeSeconds": 120
   },
   "card": {
     "expiryMinutes": 8,

@@ -113,6 +113,18 @@ describe("config store", () => {
       ConfigConflictError,
     );
   });
+
+  it("persists the dynamic stop market data age", () => {
+    const { revision } = readConfigSnapshot(path);
+    const edited = {
+      ...config,
+      dynamicStop: { ...config.dynamicStop, marketDataMaxAgeSeconds: 20 },
+    };
+    saveConfig(path, edited, revision);
+    expect(
+      readConfigSnapshot(path).config.dynamicStop.marketDataMaxAgeSeconds,
+    ).toBe(20);
+  });
 });
 
 describe("control server", () => {

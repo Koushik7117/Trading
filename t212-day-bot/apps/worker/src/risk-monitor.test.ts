@@ -53,7 +53,7 @@ const testConfig: BotConfig = {
   },
   watchlist: { source: "supabase" },
   marketMovers: { enabled: false },
-  dynamicStop: { enabled: false, stepPercent: 2 },
+  dynamicStop: { enabled: false, stepPercent: 2, marketDataMaxAgeSeconds: 120 },
   card: { expiryMinutes: 5, maxPriceDriftPct: 0.3 },
   risk: {
     dailyLossLimitGbp: 50,
